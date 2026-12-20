@@ -93,3 +93,5 @@ gmail-gas 経由の送信設定）が設定されていることが前提です�
 ## License
 
 MIT
+
+Owner-only presence frontend.
