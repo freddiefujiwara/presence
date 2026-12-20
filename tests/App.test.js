@@ -12,12 +12,14 @@ import {
 const FUTURE = "2999-01-01T00:00:00.000Z";
 
 function mockDraftFetch() {
+  // Reception is closed: prepare stops at the status check and never
+  // asks for a draft.
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => ({
       ok: true,
       status: 200,
-      json: async () => ({ code: "not_armed" }),
+      json: async () => ({ code: "closed", active: false, remainingSec: 0 }),
     })),
   );
 }
@@ -59,7 +61,11 @@ describe("App", () => {
     localStorage.setItem(SESSION_EXPIRES_STORAGE_KEY, FUTURE);
     const wrapper = mount(App);
     await flushPromises();
-    expect(wrapper.text()).toContain("1回分の許可を待っています");
+    expect(wrapper.text()).toContain("受付を開いてください");
+    expect(wrapper.text()).toContain(
+      "受付が閉じているため、取得を依頼できません。先に受付を開いてください。",
+    );
+    expect(wrapper.text()).toContain("受付を開く");
     expect(wrapper.text()).toContain("マジックリンク");
     expect(wrapper.find('[title="サインアウト"]').exists()).toBe(true);
   });

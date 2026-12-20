@@ -1,12 +1,17 @@
 /**
- * Wording and validation for the owner-only one-time location request.
- * The Japanese strings follow the page that used to be served by
- * presence-gas itself (PRESENCE_OWNER_PAGE_).
+ * Wording and validation for the owner-only location reception.
+ * Reception is opened on this page for 15 minutes (default) or
+ * 2 hours; opening it alone neither fetches a location nor sends
+ * mail. A coarse location is fetched once per explicit request
+ * while reception is open.
  */
 
 export const PRESENCE_MESSAGES = {
   disabled: "位置取得は無効です",
-  not_armed: "1回分の許可を待っています",
+  not_armed: "受付を開いてください",
+  closed: "受付は閉じています",
+  open: "受付を開いています",
+  invalid_duration: "受付時間の選択を確認してください",
   off: "iPhoneの共有モードがオフです",
   busy: "別の依頼が処理中です",
   unavailable: "接続を確認してください",
@@ -18,7 +23,11 @@ export const PRESENCE_MESSAGES = {
 };
 
 export const DEFAULT_DETAIL =
-  "iPhoneで許可した場合のみ、概略位置と取得時刻を表示します。";
+  "受付を開いている間、明示依頼の都度だけ概略位置と取得時刻を表示します。";
+
+/** Reception durations the owner can choose, in minutes. */
+export const RECEPTION_DURATIONS = [15, 120];
+export const DEFAULT_RECEPTION_DURATION = 15;
 
 /** Status line for a result code; unknown codes read as unavailable. */
 export function presenceStatusText(code) {
@@ -33,13 +42,15 @@ export function presenceDetailText(code) {
   if (code === "disabled") {
     return "現在、メール送信も位置取得も行いません。";
   }
-  return "新しい依頼には1回分の許可が必要です。";
+  return "受付を開くと、明示依頼の都度だけ概略位置を1回取得できます。";
 }
 
 /**
- * Whether the request button stays disabled for a result code. Other
- * codes (not_armed, off, busy, ...) leave it enabled so the owner can
- * retry once the one-shot arming window is open.
+ * Whether the request button stays disabled for a result code alone.
+ * The store also disables it whenever reception is closed, so a tap
+ * can never look like it did nothing: the reason stays on screen and
+ * reception can be opened in place. Other codes (off, busy, ...)
+ * leave it enabled for a retry while reception is open.
  */
 export function presenceButtonDisabled(code) {
   return code === "disabled" || code === "unavailable";
@@ -96,4 +107,46 @@ export function formatCapturedAt(capturedAt) {
 export function isPast(expiresAt, nowMs = Date.now()) {
   const expiresMs = Date.parse(expiresAt);
   return !Number.isNaN(expiresMs) && expiresMs <= nowMs;
+}
+
+/**
+ * Whole seconds left until an ISO expiry, derived from the expiry
+ * itself (not the server's remainingSec snapshot). Invalid or past
+ * expiries read as 0.
+ */
+export function receptionRemainingSec(expiresAt, nowMs = Date.now()) {
+  const expiresMs = Date.parse(expiresAt);
+  if (Number.isNaN(expiresMs)) {
+    return 0;
+  }
+  return Math.max(0, Math.ceil((expiresMs - nowMs) / 1000));
+}
+
+/**
+ * True when a reception response really says reception is open:
+ * the open code, the active flag, and a future expiry to count
+ * down from. Anything else fails closed.
+ */
+export function isOpenReception(value, nowMs = Date.now()) {
+  return Boolean(
+    value &&
+      value.code === "open" &&
+      value.active === true &&
+      receptionRemainingSec(value.expiresAt, nowMs) > 0,
+  );
+}
+
+/** "残り 14分59秒" / "残り 1時間59分59秒" / "残り 59秒" / "残り 0秒". */
+export function formatReceptionRemaining(remainingSec) {
+  const total = Math.max(0, Math.floor(remainingSec));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  if (hours > 0) {
+    return `残り ${hours}時間${minutes}分${seconds}秒`;
+  }
+  if (minutes > 0) {
+    return `残り ${minutes}分${seconds}秒`;
+  }
+  return `残り ${seconds}秒`;
 }

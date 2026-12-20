@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { mount } from "@vue/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import PresenceCard from "../../src/components/PresenceCard.vue";
 import { usePresenceStore } from "../../src/stores/presence";
@@ -26,19 +26,117 @@ describe("PresenceCard", () => {
     });
   });
 
-  it("shows the checking state with a disabled button", () => {
+  afterEach(() => {
+    usePresenceStore().stopReceptionTimer();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows the checking state with disabled buttons and 15 minutes selected", () => {
     const wrapper = mount(PresenceCard);
-    expect(wrapper.text()).toContain("本人専用 · 位置共有1回");
+    expect(wrapper.text()).toContain("本人専用 · 概略位置（明示依頼の都度）");
     expect(wrapper.text()).toContain("準備を確認中です");
+    expect(wrapper.text()).toContain(
+      "受付を開くだけでは位置取得もメール送信もしません。",
+    );
     const button = wrapper.get("button.presence-request");
     expect(button.text()).toBe("取得を依頼");
     expect(button.attributes("disabled")).toBeDefined();
+    const open = wrapper.get("button.presence-reception-open");
+    expect(open.text()).toBe("受付を開く");
+    expect(open.attributes("disabled")).toBeDefined();
+    const radios = wrapper.findAll('input[type="radio"]');
+    expect(radios).toHaveLength(2);
+    expect(radios[0].element.checked).toBe(true);
+    expect(radios[1].element.checked).toBe(false);
+    expect(wrapper.text()).toContain("15分");
+    expect(wrapper.text()).toContain("2時間（外出時）");
+  });
+
+  it("shows why the request is unavailable while closed, with opening in place", async () => {
+    const store = usePresenceStore();
+    store.setCode("not_armed");
+    const openReception = vi.spyOn(store, "openReception").mockResolvedValue();
+    const wrapper = mount(PresenceCard);
+    expect(wrapper.text()).toContain("受付を開いてください");
+    expect(wrapper.text()).toContain(
+      "受付が閉じているため、取得を依頼できません。先に受付を開いてください。",
+    );
+    const request = wrapper.get("button.presence-request");
+    expect(request.attributes("disabled")).toBeDefined();
+    const open = wrapper.get("button.presence-reception-open");
+    expect(open.attributes("disabled")).toBeUndefined();
+    // Choosing 2 hours updates the selected duration.
+    await wrapper.findAll('input[type="radio"]')[1].setValue();
+    expect(store.reception.durationMinutes).toBe(120);
+    await open.trigger("click");
+    expect(openReception).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens reception in place and then enables the request", async () => {
+    const store = usePresenceStore();
+    store.setCode("not_armed");
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        code: "open",
+        active: true,
+        expiresAt: "2999-01-01T00:00:00.000Z",
+        remainingSec: 900,
+      }),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(PresenceCard);
+    await wrapper.get("button.presence-reception-open").trigger("click");
+    await flushPromises();
+    // Opening alone made exactly one call, to the open action.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).action).toBe(
+      "presence_reception_open",
+    );
+    expect(wrapper.text()).toContain("受付中・残り");
+    expect(wrapper.find("button.presence-reception-close").exists()).toBe(true);
+    expect(wrapper.find("button.presence-reception-open").exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("受付が閉じているため");
+    expect(
+      wrapper.get("button.presence-request").attributes("disabled"),
+    ).toBeUndefined();
+  });
+
+  it("shows the remaining time and stops reception at once", async () => {
+    const store = usePresenceStore();
+    store.phase = "ready";
+    store.statusText = "受付中です";
+    store.reception.active = true;
+    store.reception.expiresAt = "2999-01-01T00:00:00.000Z";
+    store.reception.remainingSec = 899;
+    const closeReception = vi
+      .spyOn(store, "closeReception")
+      .mockResolvedValue();
+    const wrapper = mount(PresenceCard);
+    expect(wrapper.text()).toContain("受付中・残り 14分59秒");
+    expect(wrapper.findAll('input[type="radio"]')).toHaveLength(0);
+    const stop = wrapper.get("button.presence-reception-close");
+    expect(stop.text()).toBe("今すぐ停止");
+    await stop.trigger("click");
+    expect(closeReception).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a reception error message while closed", () => {
+    const store = usePresenceStore();
+    store.setCode("disabled");
+    store.reception.message = "位置取得は無効です";
+    const wrapper = mount(PresenceCard);
+    expect(wrapper.text()).toContain("位置取得は無効です");
+    expect(wrapper.text()).not.toContain("受付が閉じているため");
   });
 
   it("opens the draft dialog and sends on confirmation", async () => {
     const store = usePresenceStore();
     store.phase = "ready";
-    store.statusText = "1回だけ依頼できます";
+    store.statusText = "受付中です";
+    store.reception.active = true;
+    store.reception.remainingSec = 900;
     const sendDraft = vi.spyOn(store, "sendDraft").mockResolvedValue();
     const wrapper = mount(PresenceCard);
     store.draft = { ...DRAFT };
@@ -70,6 +168,14 @@ describe("PresenceCard", () => {
   });
 
   it("shows the location and a clear button", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ code: "closed", active: false, remainingSec: 0 }),
+      })),
+    );
     const store = usePresenceStore();
     store.phase = "received";
     store.statusText = "概略位置をシートに記録しました";
@@ -79,8 +185,10 @@ describe("PresenceCard", () => {
     const button = wrapper.get("button.presence-request");
     expect(button.text()).toBe("表示を消す");
     await button.trigger("click");
+    await flushPromises();
     expect(store.locationText).toBe("");
     expect(store.code).toBe("not_armed");
+    expect(wrapper.text()).toContain("受付が閉じているため");
   });
 
   it("clears the location on pagehide and unmount", () => {
@@ -92,5 +200,16 @@ describe("PresenceCard", () => {
     store.locationText = "緯度 35.123° ／ 経度 139.123°";
     wrapper.unmount();
     expect(store.locationText).toBe("");
+  });
+
+  it("stops the reception countdown on unmount", () => {
+    const store = usePresenceStore();
+    store.reception.active = true;
+    store.reception.expiresAt = "2999-01-01T00:00:00.000Z";
+    store.startReceptionTimer();
+    expect(store.receptionTimer).not.toBeNull();
+    const wrapper = mount(PresenceCard);
+    wrapper.unmount();
+    expect(store.receptionTimer).toBeNull();
   });
 });

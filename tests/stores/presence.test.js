@@ -12,6 +12,7 @@ import {
   LOCATION_TTL_MS,
   POLL_INTERVAL_MS,
   PRESENCE_API_URL,
+  RECEPTION_TICK_MS,
   SESSION_EXPIRES_STORAGE_KEY,
   SESSION_TOKEN_STORAGE_KEY,
   SHARE_TOKEN_STORAGE_KEY,
@@ -26,6 +27,8 @@ const DRAFT = {
 };
 const FUTURE = "2999-01-01T00:00:00.000Z";
 const PAST = "2000-01-01T00:00:00.000Z";
+const OPEN = { code: "open", active: true, expiresAt: FUTURE, remainingSec: 900 };
+const CLOSED = { code: "closed", active: false, remainingSec: 0 };
 
 function jsonResponse(body, ok = true, status = 200) {
   return { ok, status, json: async () => body };
@@ -68,6 +71,7 @@ describe("presence store", () => {
   });
 
   afterEach(() => {
+    usePresenceStore().stopReceptionTimer();
     vi.unstubAllGlobals();
     vi.useRealTimers();
   });
@@ -79,6 +83,7 @@ describe("presence store", () => {
     expect(ENDPOINT_ERROR).toBe("");
     expect(POLL_INTERVAL_MS).toBe(1500);
     expect(LOCATION_TTL_MS).toBe(90000);
+    expect(RECEPTION_TICK_MS).toBe(1000);
   });
 
   describe("init", () => {
@@ -340,25 +345,35 @@ describe("presence store", () => {
   });
 
   describe("prepare", () => {
-    it("reports ready without keeping the draft", async () => {
-      const fetchMock = mockFetch(jsonResponse(DRAFT));
+    it("checks reception first, then reports ready without keeping the draft", async () => {
+      const fetchMock = mockFetch(jsonResponse(OPEN), jsonResponse(DRAFT));
       const store = signInOwner();
       await store.prepare(false);
       expect(store.phase).toBe("ready");
-      expect(store.statusText).toBe("1回だけ依頼できます");
+      expect(store.statusText).toBe("受付中です");
+      expect(store.reception.active).toBe(true);
       expect(store.buttonDisabled).toBe(false);
       expect(store.draft).toBeNull();
-      const [, init] = fetchMock.mock.calls[0];
-      expect(init.method).toBe("POST");
-      expect(JSON.parse(init.body)).toEqual({
-        action: "presence_owner_draft",
-        session_token: "dummy-session",
+      const bodies = fetchMock.mock.calls.map(([, init]) => {
+        expect(init.method).toBe("POST");
+        return JSON.parse(init.body);
       });
+      expect(bodies).toEqual([
+        {
+          action: "presence_reception_status",
+          session_token: "dummy-session",
+        },
+        {
+          action: "presence_owner_draft",
+          session_token: "dummy-session",
+        },
+      ]);
     });
 
     it("keeps the draft for the review dialog when asked", async () => {
-      mockFetch(jsonResponse(DRAFT));
+      mockFetch(jsonResponse(OPEN), jsonResponse(DRAFT));
       const store = signInShare();
+      store.reception.active = true;
       await store.requestDraft();
       expect(store.draft).toEqual(DRAFT);
       store.cancelDraft();
@@ -366,27 +381,78 @@ describe("presence store", () => {
     });
 
     it("sends the share token in share mode", async () => {
-      const fetchMock = mockFetch(jsonResponse(DRAFT));
+      const fetchMock = mockFetch(jsonResponse(OPEN), jsonResponse(DRAFT));
       const store = signInShare();
       await store.prepare(false);
-      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
-        action: "presence_owner_draft",
-        share_token: "dummy-share",
-      });
+      const bodies = fetchMock.mock.calls.map(([, init]) =>
+        JSON.parse(init.body),
+      );
+      expect(bodies).toEqual([
+        { action: "presence_reception_status", share_token: "dummy-share" },
+        { action: "presence_owner_draft", share_token: "dummy-share" },
+      ]);
     });
 
     it.each([
-      ["disabled", "位置取得は無効です", true],
-      ["not_armed", "1回分の許可を待っています", false],
-      ["off", "iPhoneの共有モードがオフです", false],
-      ["busy", "別の依頼が処理中です", false],
-      ["unavailable", "接続を確認してください", true],
-    ])("shows the %s state", async (code, statusText, disabled) => {
-      mockFetch(jsonResponse({ code }));
+      ["disabled", "位置取得は無効です"],
+      ["unavailable", "接続を確認してください"],
+      ["invalid_duration", "受付時間の選択を確認してください"],
+    ])("shows the %s reception state without asking for a draft", async (code, statusText) => {
+      const fetchMock = mockFetch(jsonResponse({ code, active: false }));
       const store = signInOwner();
       await store.prepare(false);
       expect(store.statusText).toBe(statusText);
+      expect(store.reception.active).toBe(false);
+      expect(store.buttonDisabled).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows closed reception as not_armed with the request disabled", async () => {
+      const fetchMock = mockFetch(jsonResponse(CLOSED));
+      const store = signInOwner();
+      await store.prepare(false);
+      expect(store.code).toBe("not_armed");
+      expect(store.statusText).toBe("受付を開いてください");
+      expect(store.detailText).toBe(
+        "受付を開くと、明示依頼の都度だけ概略位置を1回取得できます。",
+      );
+      expect(store.reception.active).toBe(false);
+      // The button must not look tappable while reception is closed.
+      expect(store.buttonDisabled).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body).action).toBe(
+        "presence_reception_status",
+      );
+    });
+
+    it.each([
+      ["off", "iPhoneの共有モードがオフです", false],
+      ["busy", "別の依頼が処理中です", false],
+      ["unavailable", "接続を確認してください", true],
+    ])("shows the %s draft state while reception stays open", async (code, statusText, disabled) => {
+      mockFetch(jsonResponse(OPEN), jsonResponse({ code }));
+      const store = signInOwner();
+      await store.prepare(false);
+      expect(store.statusText).toBe(statusText);
+      expect(store.reception.active).toBe(true);
       expect(store.buttonDisabled).toBe(disabled);
+    });
+
+    it.each([
+      ["not_armed", CLOSED],
+      ["disabled", { code: "disabled", active: false }],
+    ])("re-aligns reception when the draft says %s", async (code, status) => {
+      const fetchMock = mockFetch(
+        jsonResponse(OPEN),
+        jsonResponse({ code }),
+        jsonResponse(status),
+      );
+      const store = signInOwner();
+      await store.prepare(false);
+      expect(store.code).toBe(code);
+      expect(store.reception.active).toBe(false);
+      expect(store.buttonDisabled).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
     });
 
     it("treats a response without a code as unavailable", async () => {
@@ -411,24 +477,52 @@ describe("presence store", () => {
       expect(store.code).toBe("unavailable");
     });
 
+    it("treats a draft response without a code as unavailable", async () => {
+      mockFetch(jsonResponse(OPEN), jsonResponse({}));
+      const store = signInOwner();
+      await store.prepare(false);
+      expect(store.code).toBe("unavailable");
+      expect(store.reception.active).toBe(true);
+    });
+
+    it("shows unavailable when the draft fetch fails while reception is open", async () => {
+      mockFetch(jsonResponse(OPEN), new Error("offline"));
+      const store = signInOwner();
+      await store.prepare(false);
+      expect(store.code).toBe("unavailable");
+      expect(store.reception.active).toBe(true);
+      expect(store.buttonDisabled).toBe(true);
+    });
+
+    it("returns to the login gate when the draft fetch is refused", async () => {
+      mockFetch(
+        jsonResponse(OPEN),
+        jsonResponse({ status: 401, error: "unauthorized" }),
+      );
+      const store = signInOwner();
+      await store.prepare(false);
+      expect(store.authMode).toBe("none");
+      expect(store.reception.active).toBe(false);
+    });
+
     it("sends an empty token when storage was cleared mid-session", async () => {
-      const fetchMock = mockFetch(jsonResponse({ code: "not_armed" }));
+      const fetchMock = mockFetch(jsonResponse(CLOSED));
       const store = signInOwner();
       localStorage.clear();
       await store.prepare(false);
       expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
-        action: "presence_owner_draft",
+        action: "presence_reception_status",
         session_token: "",
       });
     });
 
     it("sends an empty share token when storage was cleared", async () => {
-      const fetchMock = mockFetch(jsonResponse({ code: "not_armed" }));
+      const fetchMock = mockFetch(jsonResponse(CLOSED));
       const store = signInShare();
       sessionStorage.clear();
       await store.prepare(false);
       expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
-        action: "presence_owner_draft",
+        action: "presence_reception_status",
         share_token: "",
       });
     });
@@ -461,6 +555,9 @@ describe("presence store", () => {
 
   describe("sendDraft", () => {
     function armDraft(store) {
+      store.reception.active = true;
+      store.reception.expiresAt = "2026-12-21T05:15:00.000Z";
+      store.reception.remainingSec = 900;
       store.draft = { ...DRAFT };
     }
 
@@ -487,6 +584,23 @@ describe("presence store", () => {
           longitude: "139.123",
           capturedAt: "2026-12-21T05:00:09.000Z",
         }),
+        // Reception is re-fetched after the result; a request does
+        // not close it.
+        jsonResponse({
+          code: "open",
+          active: true,
+          expiresAt: "2026-12-21T05:15:00.000Z",
+          remainingSec: 899,
+        }),
+        // Clearing the display after 90s re-checks reception and
+        // readiness.
+        jsonResponse({
+          code: "open",
+          active: true,
+          expiresAt: "2026-12-21T05:15:00.000Z",
+          remainingSec: 809,
+        }),
+        jsonResponse(DRAFT),
       );
       const store = signInOwner();
       armDraft(store);
@@ -502,6 +616,9 @@ describe("presence store", () => {
       expect(store.locationText).toBe("緯度 35.123° ／ 経度 139.123°");
       expect(store.buttonLabel).toBe("表示を消す");
       expect(store.buttonDisabled).toBe(false);
+      expect(store.reception.active).toBe(true);
+      expect(store.reception.remainingSec).toBe(899);
+      expect(store.receptionRemainingText).toBe("残り 14分59秒");
       // The approved draft is sent exactly as reviewed, exactly once.
       const bodies = fetchMock.mock.calls.map(([, init]) =>
         JSON.parse(init.body),
@@ -516,45 +633,100 @@ describe("presence store", () => {
         session_token: "dummy-session",
         requestId: "dummy-request",
       });
-      // 90 seconds later the location disappears on its own.
+      expect(bodies[3]).toEqual({
+        action: "presence_reception_status",
+        session_token: "dummy-session",
+      });
+      // 90 seconds later the location disappears on its own and
+      // reception is re-checked; it is still open for the next
+      // explicit request.
       await vi.advanceTimersByTimeAsync(LOCATION_TTL_MS);
       expect(store.locationText).toBe("");
-      expect(store.statusText).toBe("1回分の許可を待っています");
+      expect(store.statusText).toBe("受付中です");
+      expect(store.reception.active).toBe(true);
       expect(store.buttonLabel).toBe("取得を依頼");
+      expect(store.buttonDisabled).toBe(false);
     });
 
-    it("clears a shown location from the request button", async () => {
+    it("clears a shown location from the request button and re-checks reception", async () => {
+      const fetchMock = mockFetch(jsonResponse(CLOSED));
       const store = signInOwner();
       store.locationText = "緯度 35.123° ／ 経度 139.123°";
       await store.requestDraft();
       expect(store.locationText).toBe("");
       expect(store.code).toBe("not_armed");
+      expect(store.statusText).toBe("受付を開いてください");
+      expect(store.buttonDisabled).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("can request again after clearing while reception is still open", async () => {
+      mockFetch(jsonResponse(OPEN), jsonResponse(DRAFT));
+      const store = signInOwner();
+      store.reception.active = true;
+      store.locationText = "緯度 35.123° ／ 経度 139.123°";
+      await store.requestDraft();
+      expect(store.locationText).toBe("");
+      expect(store.phase).toBe("ready");
+      expect(store.buttonDisabled).toBe(false);
+    });
+
+    it("does nothing from the request button while reception is closed", async () => {
+      const fetchMock = mockFetch();
+      const store = signInOwner();
+      store.setCode("not_armed");
+      await store.requestDraft();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(store.statusText).toBe("受付を開いてください");
+      expect(store.draft).toBeNull();
+    });
+
+    it("sends nothing when reception closed during draft review", async () => {
+      const fetchMock = mockFetch();
+      const store = signInOwner();
+      store.draft = { ...DRAFT };
+      await store.sendDraft();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(store.draft).toBeNull();
+      expect(store.code).toBe("not_armed");
+      expect(store.statusText).toBe("受付を開いてください");
     });
 
     it("reports send_unknown without resending on a network failure", async () => {
-      const fetchMock = mockFetch(new Error("offline"));
+      const fetchMock = mockFetch(new Error("offline"), jsonResponse(OPEN));
       const store = signInOwner();
       armDraft(store);
       await store.sendDraft();
       expect(store.code).toBe("send_unknown");
       expect(store.detailText).toBe("自動では再送しません。");
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      // One start attempt plus the reception re-check; no resend.
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(store.reception.active).toBe(true);
     });
 
     it.each(["off", "busy", "approve", "disabled", "not_armed"])(
-      "shows the %s code from start",
+      "shows the %s code from start and re-checks reception",
       async (code) => {
-        mockFetch(jsonResponse({ code }));
+        const status =
+          code === "not_armed"
+            ? CLOSED
+            : code === "disabled"
+              ? { code: "disabled", active: false }
+              : OPEN;
+        const fetchMock = mockFetch(jsonResponse({ code }), jsonResponse(status));
         const store = signInOwner();
         armDraft(store);
         await store.sendDraft();
         expect(store.code).toBe(code);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(store.reception.active).toBe(status === OPEN);
       },
     );
 
     it("shows unavailable when start returns no request id", async () => {
       mockFetch(
         jsonResponse({ code: "waiting", expiresAt: FUTURE }),
+        jsonResponse(OPEN),
       );
       const store = signInOwner();
       armDraft(store);
@@ -569,6 +741,7 @@ describe("presence store", () => {
           requestId: "dummy-request",
           expiresAt: "not-a-date",
         }),
+        jsonResponse(OPEN),
       );
       const store = signInOwner();
       armDraft(store);
@@ -592,6 +765,7 @@ describe("presence store", () => {
           expiresAt: FUTURE,
         }),
         new Error("offline"),
+        jsonResponse(OPEN),
       );
       const store = signInOwner();
       armDraft(store);
@@ -615,7 +789,7 @@ describe("presence store", () => {
     });
 
     it.each(["expired", "save_failed", "unexpected", "unavailable"])(
-      "shows the %s code from polling",
+      "shows the %s code from polling and re-checks reception",
       async (code) => {
         mockFetch(
           jsonResponse({
@@ -624,6 +798,7 @@ describe("presence store", () => {
             expiresAt: FUTURE,
           }),
           jsonResponse({ code }),
+          jsonResponse(OPEN),
         );
         const store = signInOwner();
         armDraft(store);
@@ -645,6 +820,7 @@ describe("presence store", () => {
           longitude: "0.000",
           capturedAt: "2026-12-21T05:00:09.000Z",
         }),
+        jsonResponse(OPEN),
       );
       const store = signInOwner();
       armDraft(store);
@@ -664,6 +840,7 @@ describe("presence store", () => {
         }),
         jsonResponse({ code: "waiting" }),
         jsonResponse({ code: "waiting" }),
+        jsonResponse(OPEN),
       );
       const store = signInOwner();
       armDraft(store);
@@ -778,4 +955,486 @@ describe("presence store", () => {
       expect(store.phase).toBe("waiting");
     });
   });
+  describe("reception", () => {
+    const NOW = "2026-12-21T05:00:00.000Z";
+    const IN_15_MIN = "2026-12-21T05:15:00.000Z";
+    const IN_2_HOURS = "2026-12-21T07:00:00.000Z";
+
+    function openResponse(expiresAt = IN_15_MIN, remainingSec = 900) {
+      return { code: "open", active: true, expiresAt, remainingSec };
+    }
+
+    it("starts closed with 15 minutes selected and the request disabled", () => {
+      const store = signInOwner();
+      expect(store.reception).toEqual({
+        active: false,
+        expiresAt: "",
+        remainingSec: 0,
+        durationMinutes: 15,
+        code: "",
+        message: "",
+        busy: false,
+      });
+      expect(store.receptionRemainingText).toBe("残り 0秒");
+      expect(store.buttonDisabled).toBe(true);
+    });
+
+    it("refreshes an open reception and derives remaining from the expiry", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW));
+      // The server snapshot disagrees on purpose: expiresAt wins.
+      const fetchMock = mockFetch(jsonResponse(openResponse(IN_15_MIN, 9999)));
+      const store = signInOwner();
+      await expect(store.refreshReception()).resolves.toBe("open");
+      expect(store.reception.active).toBe(true);
+      expect(store.reception.expiresAt).toBe(IN_15_MIN);
+      expect(store.reception.remainingSec).toBe(900);
+      expect(store.receptionRemainingText).toBe("残り 15分0秒");
+      expect(store.reception.code).toBe("open");
+      expect(store.reception.message).toBe("");
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+        action: "presence_reception_status",
+        session_token: "dummy-session",
+      });
+      // The countdown ticks once a second.
+      await vi.advanceTimersByTimeAsync(RECEPTION_TICK_MS);
+      expect(store.reception.remainingSec).toBe(899);
+      expect(store.receptionRemainingText).toBe("残り 14分59秒");
+    });
+
+    it("refreshes a closed reception in share mode", async () => {
+      const fetchMock = mockFetch(jsonResponse(CLOSED));
+      const store = signInShare();
+      store.reception.active = true;
+      await expect(store.refreshReception()).resolves.toBe("closed");
+      expect(store.reception.active).toBe(false);
+      expect(store.reception.remainingSec).toBe(0);
+      expect(store.reception.code).toBe("closed");
+      expect(store.reception.message).toBe("");
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+        action: "presence_reception_status",
+        share_token: "dummy-share",
+      });
+    });
+
+    it.each([
+      ["disabled", "位置取得は無効です"],
+      ["unavailable", "接続を確認してください"],
+      ["invalid_duration", "受付時間の選択を確認してください"],
+      ["something-else", "接続を確認してください"],
+    ])("refresh fails closed on %s with a visible reason", async (code, message) => {
+      mockFetch(jsonResponse({ code, active: false }));
+      const store = signInOwner();
+      store.reception.active = true;
+      await expect(store.refreshReception()).resolves.toBe(code);
+      expect(store.reception.active).toBe(false);
+      expect(store.reception.message).toBe(message);
+      expect(store.receptionTimer).toBeNull();
+    });
+
+    it.each([
+      [{}, "unavailable"],
+      [null, "unavailable"],
+      [{ code: "open", active: false, expiresAt: FUTURE }, "unavailable"],
+      [{ code: "open", active: true, expiresAt: PAST }, "unavailable"],
+      [{ code: "open", active: true, expiresAt: "not-a-date" }, "unavailable"],
+      [{ code: "open", active: true }, "unavailable"],
+    ])("refresh treats a malformed open response as unavailable", async (body, code) => {
+      mockFetch(jsonResponse(body));
+      const store = signInOwner();
+      await expect(store.refreshReception()).resolves.toBe(code);
+      expect(store.reception.active).toBe(false);
+      expect(store.reception.message).toBe("接続を確認してください");
+    });
+
+    it("refresh reports unavailable on network and HTTP failures", async () => {
+      mockFetch(new Error("offline"));
+      const store = signInOwner();
+      await expect(store.refreshReception()).resolves.toBe("unavailable");
+      expect(store.reception.active).toBe(false);
+      mockFetch(jsonResponse({}, false, 500));
+      await expect(store.refreshReception()).resolves.toBe("unavailable");
+    });
+
+    it("refresh returns to the login gate on an auth failure", async () => {
+      mockFetch(jsonResponse({ status: 403, error: "forbidden" }));
+      const store = signInOwner();
+      store.reception.active = true;
+      await expect(store.refreshReception()).resolves.toBe("auth");
+      expect(store.authMode).toBe("none");
+      expect(store.loginError).toBe("このアカウントでは利用できません。");
+      expect(store.reception.active).toBe(false);
+      expect(store.receptionTimer).toBeNull();
+    });
+
+    it("refresh shows the expired-link screen for a refused share token", async () => {
+      mockFetch(jsonResponse({ status: 401, error: "unauthorized" }));
+      const store = signInShare();
+      await expect(store.refreshReception()).resolves.toBe("auth");
+      expect(store.shareExpired).toBe(true);
+      expect(store.reception.active).toBe(false);
+    });
+
+    it("opens reception for 15 minutes by default without fetching or mailing", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW));
+      const fetchMock = mockFetch(jsonResponse(openResponse()));
+      const store = signInOwner();
+      store.setCode("not_armed");
+      await store.openReception();
+      // Exactly one call: opening alone asks for no draft, sends no
+      // mail, and fetches no location.
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+        action: "presence_reception_open",
+        session_token: "dummy-session",
+        durationMinutes: 15,
+      });
+      expect(store.reception.active).toBe(true);
+      expect(store.reception.remainingSec).toBe(900);
+      expect(store.phase).toBe("ready");
+      expect(store.statusText).toBe("受付中です");
+      expect(store.buttonDisabled).toBe(false);
+      expect(store.reception.busy).toBe(false);
+    });
+
+    it("opens reception for 2 hours when selected", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW));
+      const fetchMock = mockFetch(
+        jsonResponse(openResponse(IN_2_HOURS, 7200)),
+      );
+      const store = signInOwner();
+      store.reception.durationMinutes = 120;
+      await store.openReception();
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body).durationMinutes).toBe(
+        120,
+      );
+      expect(store.reception.remainingSec).toBe(7200);
+      expect(store.receptionRemainingText).toBe("残り 2時間0分0秒");
+    });
+
+    it("opens reception in share mode with the share token", async () => {
+      const fetchMock = mockFetch(jsonResponse(OPEN));
+      const store = signInShare();
+      await store.openReception();
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+        action: "presence_reception_open",
+        share_token: "dummy-share",
+        durationMinutes: 15,
+      });
+      expect(store.reception.active).toBe(true);
+    });
+
+    it.each([
+      ["invalid_duration", "受付時間の選択を確認してください"],
+      ["unavailable", "接続を確認してください"],
+      ["disabled", "位置取得は無効です"],
+      ["closed", "受付を開いてください"],
+    ])("shows why opening failed on %s", async (code, statusText) => {
+      mockFetch(jsonResponse({ code, active: false, remainingSec: 0 }));
+      const store = signInOwner();
+      await store.openReception();
+      expect(store.reception.active).toBe(false);
+      expect(store.statusText).toBe(statusText);
+      expect(store.buttonDisabled).toBe(true);
+      expect(store.reception.busy).toBe(false);
+    });
+
+    it("shows unavailable when opening fails on the network", async () => {
+      mockFetch(new Error("offline"));
+      const store = signInOwner();
+      await store.openReception();
+      expect(store.code).toBe("unavailable");
+      expect(store.reception.message).toBe("接続を確認してください");
+    });
+
+    it("returns to the login gate when opening is refused", async () => {
+      mockFetch(jsonResponse({ status: 401, error: "unauthorized" }));
+      const store = signInOwner();
+      await store.openReception();
+      expect(store.authMode).toBe("none");
+      expect(store.reception.active).toBe(false);
+      expect(store.reception.busy).toBe(false);
+    });
+
+    it("ignores a second open while one is in flight", async () => {
+      const fetchMock = mockFetch();
+      const store = signInOwner();
+      store.reception.busy = true;
+      await store.openReception();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("keeps a shown location when opening fails", async () => {
+      mockFetch(jsonResponse({ code: "disabled", active: false }));
+      const store = signInOwner();
+      store.phase = "received";
+      store.statusText = "概略位置をシートに記録しました";
+      store.locationText = "緯度 35.123° ／ 経度 139.123°";
+      await store.openReception();
+      expect(store.statusText).toBe("概略位置をシートに記録しました");
+      expect(store.locationText).not.toBe("");
+      expect(store.reception.message).toBe("位置取得は無効です");
+      expect(store.buttonDisabled).toBe(false);
+    });
+
+    it("closes reception at once and stops the countdown", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW));
+      const fetchMock = mockFetch(jsonResponse(CLOSED));
+      const store = signInOwner();
+      store.reception.active = true;
+      store.reception.expiresAt = IN_15_MIN;
+      store.reception.remainingSec = 900;
+      store.phase = "ready";
+      store.startReceptionTimer();
+      await store.closeReception();
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+        action: "presence_reception_close",
+        session_token: "dummy-session",
+      });
+      expect(store.reception.active).toBe(false);
+      expect(store.reception.remainingSec).toBe(0);
+      expect(store.receptionTimer).toBeNull();
+      expect(store.code).toBe("not_armed");
+      expect(store.statusText).toBe("受付を開いてください");
+      expect(store.buttonDisabled).toBe(true);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(store.reception.remainingSec).toBe(0);
+    });
+
+    it("keeps a shown location when reception is stopped", async () => {
+      mockFetch(jsonResponse(CLOSED));
+      const store = signInOwner();
+      store.reception.active = true;
+      store.phase = "received";
+      store.statusText = "概略位置をシートに記録しました";
+      store.locationText = "緯度 35.123° ／ 経度 139.123°";
+      await store.closeReception();
+      expect(store.reception.active).toBe(false);
+      expect(store.statusText).toBe("概略位置をシートに記録しました");
+      expect(store.buttonLabel).toBe("表示を消す");
+      expect(store.buttonDisabled).toBe(false);
+    });
+
+    it.each(["server", "network"])(
+      "keeps reception open when the stop is unconfirmed (%s)",
+      async (kind) => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date(NOW));
+        mockFetch(
+          kind === "server"
+            ? jsonResponse({ code: "unavailable", active: true })
+            : new Error("offline"),
+        );
+        const store = signInOwner();
+        store.reception.active = true;
+        store.reception.expiresAt = IN_15_MIN;
+        store.reception.remainingSec = 900;
+        store.startReceptionTimer();
+        await store.closeReception();
+        expect(store.reception.active).toBe(true);
+        expect(store.reception.code).toBe("unavailable");
+        expect(store.reception.message).toBe(
+          "停止を確認できませんでした。接続を確認してください。",
+        );
+        expect(store.reception.busy).toBe(false);
+        await vi.advanceTimersByTimeAsync(RECEPTION_TICK_MS);
+        expect(store.reception.remainingSec).toBe(899);
+      },
+    );
+
+    it("shows disabled when closing reports the feature disabled", async () => {
+      mockFetch(jsonResponse({ code: "disabled", active: false }));
+      const store = signInOwner();
+      store.reception.active = true;
+      await store.closeReception();
+      expect(store.reception.active).toBe(false);
+      expect(store.code).toBe("disabled");
+      expect(store.statusText).toBe("位置取得は無効です");
+    });
+
+    it("stays open when closing still reports open", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW));
+      mockFetch(jsonResponse(openResponse()));
+      const store = signInOwner();
+      store.reception.active = true;
+      store.reception.expiresAt = IN_15_MIN;
+      await store.closeReception();
+      expect(store.reception.active).toBe(true);
+      expect(store.reception.remainingSec).toBe(900);
+      expect(store.statusText).toBe("受付中です");
+    });
+
+    it("returns to the login gate when closing is refused", async () => {
+      mockFetch(jsonResponse({ status: 401, error: "unauthorized" }));
+      const store = signInOwner();
+      store.reception.active = true;
+      await store.closeReception();
+      expect(store.authMode).toBe("none");
+      expect(store.reception.active).toBe(false);
+      expect(store.reception.busy).toBe(false);
+    });
+
+    it("ignores closing while closed or busy", async () => {
+      const fetchMock = mockFetch();
+      const store = signInOwner();
+      await store.closeReception();
+      store.reception.active = true;
+      store.reception.busy = true;
+      await store.closeReception();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("returns to the closed state when the countdown reaches the expiry", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW));
+      mockFetch(
+        jsonResponse(openResponse("2026-12-21T05:00:03.000Z", 3)),
+      );
+      const store = signInOwner();
+      await store.openReception();
+      expect(store.reception.remainingSec).toBe(3);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(store.reception.active).toBe(true);
+      expect(store.reception.remainingSec).toBe(1);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(store.reception.active).toBe(false);
+      expect(store.reception.expiresAt).toBe("");
+      expect(store.reception.remainingSec).toBe(0);
+      expect(store.reception.code).toBe("closed");
+      expect(store.receptionTimer).toBeNull();
+      expect(store.code).toBe("not_armed");
+      expect(store.statusText).toBe("受付を開いてください");
+      expect(store.buttonDisabled).toBe(true);
+    });
+
+    it("keeps the waiting status when reception expires mid-request", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW));
+      const store = signInOwner();
+      store.reception.active = true;
+      store.reception.expiresAt = "2026-12-21T05:00:01.000Z";
+      store.reception.remainingSec = 1;
+      store.phase = "waiting";
+      store.statusText = "iPhoneからの返信を待っています";
+      store.startReceptionTimer();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(store.reception.active).toBe(false);
+      expect(store.phase).toBe("waiting");
+      expect(store.statusText).toBe("iPhoneからの返信を待っています");
+    });
+
+    it("keeps a shown location when reception expires", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW));
+      const store = signInOwner();
+      store.reception.active = true;
+      store.reception.expiresAt = "2026-12-21T05:00:01.000Z";
+      store.phase = "received";
+      store.statusText = "概略位置をシートに記録しました";
+      store.locationText = "緯度 35.123° ／ 経度 139.123°";
+      store.startReceptionTimer();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(store.reception.active).toBe(false);
+      expect(store.statusText).toBe("概略位置をシートに記録しました");
+      expect(store.buttonDisabled).toBe(false);
+    });
+
+    it("tick does nothing while reception is closed", () => {
+      const store = signInOwner();
+      store.tickReception();
+      expect(store.reception.active).toBe(false);
+      expect(store.reception.remainingSec).toBe(0);
+    });
+
+    it("stops the countdown and resets reception on logout", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW));
+      mockFetch(jsonResponse({ revoked: true }));
+      const store = signInOwner();
+      store.reception.active = true;
+      store.reception.expiresAt = IN_15_MIN;
+      store.reception.remainingSec = 900;
+      store.reception.durationMinutes = 120;
+      store.startReceptionTimer();
+      await store.logout();
+      expect(store.reception.active).toBe(false);
+      expect(store.reception.durationMinutes).toBe(15);
+      expect(store.receptionTimer).toBeNull();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(store.reception.remainingSec).toBe(0);
+    });
+
+    it("keeps a shown location when reception opens", async () => {
+      mockFetch(jsonResponse(OPEN));
+      const store = signInOwner();
+      store.phase = "received";
+      store.statusText = "概略位置をシートに記録しました";
+      store.locationText = "緯度 35.123° ／ 経度 139.123°";
+      await store.openReception();
+      expect(store.reception.active).toBe(true);
+      expect(store.statusText).toBe("概略位置をシートに記録しました");
+      expect(store.buttonLabel).toBe("表示を消す");
+    });
+
+    it.each(["waiting", "sending"])(
+      "keeps the %s status when reception opens",
+      async (phase) => {
+        mockFetch(jsonResponse(OPEN));
+        const store = signInOwner();
+        store.phase = phase;
+        store.statusText = "処理中です";
+        await store.openReception();
+        expect(store.reception.active).toBe(true);
+        expect(store.phase).toBe(phase);
+        expect(store.statusText).toBe("処理中です");
+      },
+    );
+
+    it("keeps the sending status when reception is stopped", async () => {
+      mockFetch(jsonResponse(CLOSED));
+      const store = signInOwner();
+      store.reception.active = true;
+      store.phase = "sending";
+      store.statusText = "送信中です";
+      await store.closeReception();
+      expect(store.reception.active).toBe(false);
+      expect(store.phase).toBe("sending");
+      expect(store.statusText).toBe("送信中です");
+    });
+
+    it("treats an empty close response as unavailable", async () => {
+      mockFetch(jsonResponse(null));
+      const store = signInOwner();
+      store.reception.active = true;
+      await store.closeReception();
+      expect(store.reception.active).toBe(false);
+      expect(store.code).toBe("unavailable");
+      expect(store.reception.message).toBe("接続を確認してください");
+    });
+
+    it("gates the request button on reception in every phase", () => {
+      const store = signInOwner();
+      store.phase = "ready";
+      expect(store.buttonDisabled).toBe(true);
+      store.reception.active = true;
+      expect(store.buttonDisabled).toBe(false);
+      store.phase = "checking";
+      expect(store.buttonDisabled).toBe(true);
+      store.phase = "waiting";
+      expect(store.buttonDisabled).toBe(true);
+      store.phase = "state";
+      store.code = "off";
+      expect(store.buttonDisabled).toBe(false);
+      store.code = "unavailable";
+      expect(store.buttonDisabled).toBe(true);
+      store.locationText = "緯度 35.123° ／ 経度 139.123°";
+      store.reception.active = false;
+      expect(store.buttonDisabled).toBe(false);
+    });
+  });
+
 });
