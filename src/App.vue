@@ -1,0 +1,145 @@
+<script setup>
+import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { useUiStore } from "@/stores/ui";
+import { usePresenceStore } from "@/stores/presence";
+import PresenceCard from "@/components/PresenceCard.vue";
+import ShareSessionCard from "@/components/ShareSessionCard.vue";
+
+const uiStore = useUiStore();
+uiStore.applyToDocument();
+
+const presenceStore = usePresenceStore();
+
+const googleReady = ref(false);
+const googleScriptError = ref(false);
+const googleButtonRoot = ref(null);
+
+const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || "";
+const hasGoogleClientId = computed(() => Boolean(googleClientId));
+
+async function handleGoogleCredential(response) {
+  const credential = response?.credential;
+  if (!credential) return;
+  const ok = await presenceStore.exchangeSession(credential);
+  if (ok) {
+    presenceStore.prepare(false);
+  }
+}
+
+function renderGoogleButton() {
+  if (!googleReady.value || !googleButtonRoot.value) return;
+  if (!googleClientId || !window.google?.accounts?.id) return;
+
+  googleButtonRoot.value.innerHTML = "";
+  window.google.accounts.id.initialize({
+    client_id: googleClientId,
+    callback: handleGoogleCredential,
+  });
+  window.google.accounts.id.renderButton(googleButtonRoot.value, {
+    theme: "outline",
+    size: "large",
+    text: "signin_with",
+    shape: "pill",
+  });
+}
+
+function loadGoogleScript() {
+  if (window.google?.accounts?.id) {
+    googleReady.value = true;
+    return;
+  }
+
+  const script = document.createElement("script");
+  script.src = "https://accounts.google.com/gsi/client";
+  script.async = true;
+  script.defer = true;
+  script.onload = () => {
+    googleReady.value = true;
+  };
+  script.onerror = () => {
+    googleScriptError.value = true;
+  };
+  document.head.appendChild(script);
+}
+
+onMounted(() => {
+  presenceStore.init();
+  if (presenceStore.isAuthenticated && !presenceStore.endpointError) {
+    presenceStore.prepare(false);
+  }
+  loadGoogleScript();
+});
+
+watch(
+  () => [googleReady.value, presenceStore.showLoginGate],
+  async () => {
+    await nextTick();
+    if (presenceStore.showLoginGate) renderGoogleButton();
+  },
+  { immediate: true },
+);
+</script>
+
+<template>
+  <div class="layout">
+    <header class="header">
+      <h1>Presence</h1>
+      <div class="header-actions">
+        <div class="header-buttons">
+          <button
+            class="icon-button"
+            type="button"
+            title="テーマ切り替え"
+            @click="uiStore.toggleTheme"
+          >
+            ◐
+          </button>
+          <button
+            v-if="presenceStore.authMode === 'owner'"
+            class="icon-button"
+            type="button"
+            title="サインアウト"
+            @click="presenceStore.logout()"
+          >
+            ⎋
+          </button>
+        </div>
+      </div>
+    </header>
+    <main>
+      <p v-if="presenceStore.endpointError" class="error">
+        {{ presenceStore.endpointError }}
+      </p>
+      <section v-if="presenceStore.shareExpired" class="table-wrap auth-gate">
+        <h2 class="section-title">リンクの有効期限が切れています</h2>
+        <p class="meta">
+          この一時アクセスリンクは無効か、期限切れです。発行者に新しいリンクを依頼してください。
+        </p>
+      </section>
+      <section
+        v-else-if="presenceStore.showLoginGate"
+        class="table-wrap auth-gate"
+      >
+        <h2 class="section-title">Googleログインが必要です</h2>
+        <p class="meta">許可されたアカウントでサインインしてください。</p>
+        <p v-if="presenceStore.loginError" class="error">
+          {{ presenceStore.loginError }}
+        </p>
+        <p v-if="googleScriptError" class="error">
+          Googleログインスクリプトの読み込みに失敗しました。広告ブロック等を解除して再読み込みしてください。
+        </p>
+        <div ref="googleButtonRoot" class="google-login-button"></div>
+        <p v-if="!hasGoogleClientId" class="error">
+          VITE_GOOGLE_CLIENT_ID が未設定です。
+        </p>
+      </section>
+      <template v-else>
+        <p v-if="presenceStore.authMode === 'share'" class="meta">
+          一時アクセスリンクで表示中です。
+        </p>
+        <PresenceCard />
+        <ShareSessionCard v-if="presenceStore.authMode === 'owner'" />
+      </template>
+    </main>
+  </div>
+</template>

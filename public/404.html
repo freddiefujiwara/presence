@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="referrer" content="no-referrer" />
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
+    <title>Presence</title>
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Presence" />
+    <meta property="og:description" content="Presence" />
+    <meta property="og:url" content="https://freddiefujiwara.com/presence/" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Presence" />
+    <meta name="twitter:description" content="Presence" />
+    <link rel="icon" type="image/svg+xml" href="/presence/favicon.svg">
+    <script>
+      // GitHub Pages SPA fallback.
+      // Keep /presence (and /presence/staging for the staging variant) and
+      // pass the requested path to index.html via query string.
+      const { pathname, search, hash, protocol, hostname, port } = window.location;
+      const pathSegmentsToKeep = pathname.split("/")[2] === "staging" ? 2 : 1;
+      const redirectPath = pathname
+        .split("/")
+        .slice(1 + pathSegmentsToKeep)
+        .map((segment) => segment.replace(/~/g, "~0").replace(/\./g, "~1"))
+        .join("/");
+
+      const keptPath = pathname.split("/").slice(0, 1 + pathSegmentsToKeep).join("/");
+      const query = search ? `&${search.slice(1).replace(/&/g, "~and~")}` : "";
+      const redirectUrl = `${protocol}//${hostname}${port ? `:${port}` : ""}${keptPath}/?/${redirectPath}${query}${hash}`;
+      window.location.replace(redirectUrl);
+    </script>
+  </head>
+  <body></body>
+</html>
