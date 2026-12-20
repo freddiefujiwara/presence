@@ -1,14 +1,18 @@
 import { defineStore } from "pinia";
 import {
   DEFAULT_DETAIL,
+  DEFAULT_RECEPTION_DURATION,
   formatCapturedAt,
   formatLocation,
+  formatReceptionRemaining,
   isDraft,
+  isOpenReception,
   isPast,
   isReceivedLocation,
   presenceButtonDisabled,
   presenceDetailText,
   presenceStatusText,
+  receptionRemainingSec,
 } from "@/domain/presence";
 import { parseShareToken } from "@/domain/share";
 import { isStagingBuild } from "@/staging-banner.js";
@@ -37,6 +41,7 @@ export const SHARE_TOKEN_STORAGE_KEY = storageKey("presence-share-token");
 
 export const POLL_INTERVAL_MS = 1500;
 export const LOCATION_TTL_MS = 90000;
+export const RECEPTION_TICK_MS = 1000;
 
 const LOGIN_FAILED_MESSAGE = "ログインに失敗しました。もう一度お試しください。";
 const ACCOUNT_NOT_ALLOWED_MESSAGE = "このアカウントでは利用できません。";
@@ -95,7 +100,20 @@ export const usePresenceStore = defineStore("presence", {
     shareExpired: false,
     loginError: "",
     issuedShare: null,
-    // One-time location request state, mirroring the old GAS page.
+    // Reception opened on this page (15 minutes by default, or
+    // 2 hours when out). Opening it alone fetches no location and
+    // sends no mail; each explicit request fetches once.
+    reception: {
+      active: false,
+      expiresAt: "",
+      remainingSec: 0,
+      durationMinutes: DEFAULT_RECEPTION_DURATION,
+      code: "",
+      message: "",
+      busy: false,
+    },
+    receptionTimer: null,
+    // Explicit location request state.
     phase: "checking",
     code: "",
     statusText: "準備を確認中です",
@@ -113,9 +131,17 @@ export const usePresenceStore = defineStore("presence", {
       state.authMode === "none" && !state.shareExpired,
     buttonLabel: (state) =>
       state.locationText ? "表示を消す" : "取得を依頼",
+    receptionRemainingText: (state) =>
+      formatReceptionRemaining(state.reception.remainingSec),
     buttonDisabled: (state) => {
       if (state.locationText) {
         return false;
+      }
+      // Closed reception disables the request button; the reason and
+      // the open control stay visible next to it, so a tap can never
+      // look like it silently did nothing.
+      if (!state.reception.active) {
+        return true;
       }
       if (state.phase === "ready") {
         return false;
@@ -192,6 +218,7 @@ export const usePresenceStore = defineStore("presence", {
       }
       this.stopPolling();
       this.clearLocation();
+      this.resetReception();
       this.draft = null;
       this.issuedShare = null;
       if (this.authMode === "share") {
@@ -302,10 +329,208 @@ export const usePresenceStore = defineStore("presence", {
       this.issuedShare = null;
     },
     resetPresence() {
+      this.resetReception();
       this.phase = "checking";
       this.code = "";
       this.statusText = "準備を確認中です";
       this.detailText = DEFAULT_DETAIL;
+    },
+    /** Forget reception locally and stop its countdown (logout etc.). */
+    resetReception() {
+      this.stopReceptionTimer();
+      this.reception = {
+        active: false,
+        expiresAt: "",
+        remainingSec: 0,
+        durationMinutes: DEFAULT_RECEPTION_DURATION,
+        code: "",
+        message: "",
+        busy: false,
+      };
+    },
+    stopReceptionTimer() {
+      if (this.receptionTimer) {
+        clearInterval(this.receptionTimer);
+        this.receptionTimer = null;
+      }
+    },
+    startReceptionTimer() {
+      this.stopReceptionTimer();
+      this.receptionTimer = setInterval(() => {
+        this.tickReception();
+      }, RECEPTION_TICK_MS);
+    },
+    /**
+     * One countdown step: remaining time is always derived from the
+     * expiry, and reaching it returns the page to the closed state.
+     */
+    tickReception() {
+      if (!this.reception.active) {
+        return;
+      }
+      const remainingSec = receptionRemainingSec(this.reception.expiresAt);
+      if (remainingSec > 0) {
+        this.reception.remainingSec = remainingSec;
+        return;
+      }
+      this.reception.active = false;
+      this.reception.expiresAt = "";
+      this.reception.remainingSec = 0;
+      this.reception.code = "closed";
+      this.reception.message = "";
+      this.stopReceptionTimer();
+      this.alignClosedStatus("closed");
+    },
+    /**
+     * Show why requests cannot start, unless a location is on screen
+     * or a request is already in flight (those keep their status;
+     * clearing the display re-checks reception afterwards).
+     */
+    alignClosedStatus(code) {
+      if (
+        this.locationText ||
+        this.phase === "waiting" ||
+        this.phase === "sending"
+      ) {
+        return;
+      }
+      this.setCode(code === "closed" ? "not_armed" : code);
+    },
+    /**
+     * Apply a reception response to local state and return its code.
+     * Only a well-formed open response (future expiry included)
+     * opens reception; everything else fails closed with a reason.
+     */
+    applyReception(json) {
+      if (isOpenReception(json)) {
+        this.reception.active = true;
+        this.reception.expiresAt = json.expiresAt;
+        this.reception.remainingSec = receptionRemainingSec(json.expiresAt);
+        this.reception.code = "open";
+        this.reception.message = "";
+        this.startReceptionTimer();
+        return "open";
+      }
+      let code = json?.code ?? "unavailable";
+      if (code === "open") {
+        code = "unavailable";
+      }
+      this.reception.active = false;
+      this.reception.expiresAt = "";
+      this.reception.remainingSec = 0;
+      this.reception.code = code;
+      this.reception.message =
+        code === "closed" ? "" : presenceStatusText(code);
+      this.stopReceptionTimer();
+      return code;
+    },
+    /**
+     * Fetch the current reception status. Returns "open", "closed",
+     * another contract code, or "auth" after an auth failure has
+     * already returned the page to the login gate.
+     */
+    async refreshReception() {
+      let json;
+      try {
+        json = await postActionJson({
+          action: "presence_reception_status",
+          ...this.authPayload(),
+        });
+      } catch {
+        return this.applyReception({ code: "unavailable" });
+      }
+      if (this.handleAuthFailure(json)) {
+        return "auth";
+      }
+      return this.applyReception(json);
+    },
+    /**
+     * Show reception as open, unless a location is on screen or a
+     * request is already in flight (those keep their status).
+     */
+    alignOpenStatus() {
+      if (
+        this.locationText ||
+        this.phase === "waiting" ||
+        this.phase === "sending"
+      ) {
+        return;
+      }
+      this.phase = "ready";
+      this.code = "";
+      this.statusText = "受付中です";
+      this.detailText = DEFAULT_DETAIL;
+    },
+    /**
+     * Open reception for the selected duration. This alone fetches
+     * no location, asks for no draft, and sends no mail; the next
+     * explicit request does that.
+     */
+    async openReception() {
+      if (this.reception.busy) {
+        return;
+      }
+      this.reception.busy = true;
+      try {
+        let json;
+        try {
+          json = await postActionJson({
+            action: "presence_reception_open",
+            ...this.authPayload(),
+            durationMinutes: this.reception.durationMinutes,
+          });
+        } catch {
+          json = { code: "unavailable" };
+        }
+        if (this.handleAuthFailure(json)) {
+          return;
+        }
+        const code = this.applyReception(json);
+        if (code === "open") {
+          this.alignOpenStatus();
+        } else {
+          this.alignClosedStatus(code);
+        }
+      } finally {
+        this.reception.busy = false;
+      }
+    },
+    /** Stop reception at once; an unconfirmed stop keeps it open. */
+    async closeReception() {
+      if (this.reception.busy || !this.reception.active) {
+        return;
+      }
+      this.reception.busy = true;
+      try {
+        let json;
+        try {
+          json = await postActionJson({
+            action: "presence_reception_close",
+            ...this.authPayload(),
+          });
+        } catch {
+          json = { code: "unavailable" };
+        }
+        if (this.handleAuthFailure(json)) {
+          return;
+        }
+        if (json?.code === "unavailable") {
+          // The stop was not confirmed, so reception may still be
+          // open server-side: keep counting down and say so.
+          this.reception.code = "unavailable";
+          this.reception.message =
+            "停止を確認できませんでした。接続を確認してください。";
+          return;
+        }
+        const code = this.applyReception(json);
+        if (code === "open") {
+          this.alignOpenStatus();
+        } else {
+          this.alignClosedStatus(code);
+        }
+      } finally {
+        this.reception.busy = false;
+      }
     },
     setCode(code) {
       this.phase = "state";
@@ -314,10 +539,21 @@ export const usePresenceStore = defineStore("presence", {
       this.detailText = presenceDetailText(this.code);
     },
     /**
-     * Ask the API whether a one-time request can start. With showDraft
-     * the returned mail draft is kept for the review dialog.
+     * Ask the API whether an explicit request can start. Reception
+     * status is fetched first and the status line is aligned with
+     * it: closed reception shows "受付を開いてください" without
+     * asking for a draft. With showDraft the returned mail draft is
+     * kept for the review dialog.
      */
     async prepare(showDraft) {
+      const receptionCode = await this.refreshReception();
+      if (receptionCode === "auth") {
+        return;
+      }
+      if (receptionCode !== "open") {
+        this.setCode(receptionCode === "closed" ? "not_armed" : receptionCode);
+        return;
+      }
       let json;
       try {
         json = await postActionJson({
@@ -333,11 +569,16 @@ export const usePresenceStore = defineStore("presence", {
       }
       if (!isDraft(json)) {
         this.setCode(json.code);
+        if (json.code === "not_armed" || json.code === "disabled") {
+          // Reception closed (or was disabled) between the status
+          // check and the draft: re-align the reception display.
+          await this.refreshReception();
+        }
         return;
       }
       this.phase = "ready";
       this.code = "";
-      this.statusText = "1回だけ依頼できます";
+      this.statusText = "受付中です";
       this.detailText = DEFAULT_DETAIL;
       if (showDraft) {
         this.draft = {
@@ -348,11 +589,19 @@ export const usePresenceStore = defineStore("presence", {
         };
       }
     },
-    /** The request button: clear a shown location, else fetch the draft. */
+    /**
+     * The request button: clear a shown location (then re-check
+     * reception), else fetch the draft. While reception is closed
+     * the button is disabled with the reason on screen, and a direct
+     * call still does nothing rather than sending anything.
+     */
     async requestDraft() {
       if (this.locationText) {
         this.clearLocation();
-        this.setCode("not_armed");
+        await this.prepare(false);
+        return;
+      }
+      if (!this.reception.active) {
         return;
       }
       await this.prepare(true);
@@ -374,9 +623,18 @@ export const usePresenceStore = defineStore("presence", {
     /**
      * Send the approved draft (exactly one mail) and poll for the
      * iPhone reply every 1.5 seconds until the request expires.
+     * Reception stays open across requests, so its status is
+     * re-fetched after every terminal result.
      */
     async sendDraft() {
       if (!this.draft) {
+        return;
+      }
+      if (!this.reception.active) {
+        // Reception closed while the draft was under review: send
+        // nothing and show why.
+        this.draft = null;
+        this.alignClosedStatus("closed");
         return;
       }
       const approved = this.draft;
@@ -392,6 +650,7 @@ export const usePresenceStore = defineStore("presence", {
         });
       } catch {
         this.setCode("send_unknown");
+        await this.refreshReception();
         return;
       }
       if (this.handleAuthFailure(json)) {
@@ -399,11 +658,13 @@ export const usePresenceStore = defineStore("presence", {
       }
       if (json.code !== "waiting") {
         this.setCode(json.code);
+        await this.refreshReception();
         return;
       }
       const endMs = Date.parse(json.expiresAt);
       if (!json.requestId || !Number.isFinite(endMs)) {
         this.setCode("unavailable");
+        await this.refreshReception();
         return;
       }
       this.phase = "waiting";
@@ -421,6 +682,7 @@ export const usePresenceStore = defineStore("presence", {
         } catch {
           if (epoch === this.pollingEpoch) {
             this.setCode("unavailable");
+            await this.refreshReception();
           }
           return;
         }
@@ -433,6 +695,7 @@ export const usePresenceStore = defineStore("presence", {
         if (result.code === "received") {
           if (!isReceivedLocation(result)) {
             this.setCode("unexpected");
+            await this.refreshReception();
             return;
           }
           this.phase = "received";
@@ -444,12 +707,16 @@ export const usePresenceStore = defineStore("presence", {
           );
           this.locationTimer = setTimeout(() => {
             this.clearLocation();
-            this.setCode("not_armed");
+            // Reception is not closed by a request, so re-check it
+            // once the display clears.
+            this.prepare(false);
           }, LOCATION_TTL_MS);
+          await this.refreshReception();
           return;
         }
         if (result.code !== "waiting") {
           this.setCode(result.code);
+          await this.refreshReception();
           return;
         }
         await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
@@ -460,6 +727,7 @@ export const usePresenceStore = defineStore("presence", {
       // Reaching here means the loop ran out of time; a stop during
       // the wait returns from inside the loop instead.
       this.setCode("expired");
+      await this.refreshReception();
     },
   },
 });

@@ -1,6 +1,6 @@
 # presence
 
-本人専用の位置共有1回ページ（`/presence/`）のフロントエンドです。
+本人専用の概略位置ページ（`/presence/`）のフロントエンドです。
 [health](https://github.com/freddiefujiwara/health) と同じ見た目・構成
 （Vue 3 + Vite + Pinia、ダーク/ライトテーマ）で、GitHub Pages に置きます。
 
@@ -18,11 +18,15 @@
   アドレスバーからは消えます。期限切れ・無効なリンクでは
   「リンクの有効期限が切れています」画面になります。
   マジックリンクで開いた画面では発行カードは出ません。
-- 位置取得の依頼：準備状態（無効／1回分の許可待ち／共有モードオフ／
-  処理中／接続不可など）を表示し、「取得を依頼」でメールの下書きを
-  ダイアログで確認してから1通だけ送信します。iPhoneの返信を1.5秒ごとに
-  確認し、概略位置と取得時刻を表示します。表示は90秒で自動的に消え、
-  「表示を消す」やページを離れることでも消えます。
+- 受付：この画面で15分（既定）／2時間（外出時）を選んで受付を開きます。
+  開いている間は残り時間を表示し、「今すぐ停止」で即時に閉じられます。
+  受付を開くだけでは位置取得もメール送信もしません。
+- 位置取得の依頼：受付が開いている間だけ「取得を依頼」が有効です
+  （閉じている間は理由を表示します）。明示依頼の都度、メールの下書きを
+  ダイアログで確認してから1通だけ送信し、iPhoneの返信を1.5秒ごとに
+  確認して概略位置と取得時刻を表示します。受付は依頼で閉じません。
+  表示は90秒で自動的に消え、「表示を消す」やページを離れることでも
+  消えます。結果受信後と表示消去後は受付状態を再取得します。
 
 ## 開発
 
@@ -75,18 +79,27 @@ GitHub Pages（`gh-pages` ブランチ）へデプロイします。
   → `{share_token, expires_at, ttl_seconds}`（owner session のみ）
 - `GET ?action=revoke_share&session_token=...` → `{revoked:true}`
 - `GET ?action=revoke_session&session_token=...` → `{revoked:true}`
+- `POST {action:"presence_reception_status", session_token|share_token}`
+  → 開：`{code:"open",active:true,expiresAt,remainingSec}`／
+  閉：`{code:"closed",active:false,remainingSec:0}`／
+  その他 `{code:"unavailable"|"disabled"}`
+- `POST {action:"presence_reception_open", session_token|share_token, durationMinutes:15|120}`
+  → 上と同じ開の形、または `{code:"invalid_duration"|"unavailable"|"disabled"}`
+- `POST {action:"presence_reception_close", session_token|share_token}`
+  → 上と同じ閉の形、または `{code:"unavailable"|"disabled"}`
 - `POST {action:"presence_owner_draft", session_token|share_token}`
-  → `{from,to,subject,body}` または `{code}`
+  → `{from,to,subject,body}` または `{code}`（受付が閉じているときは
+  `{code:"not_armed"}`）
 - `POST {action:"presence_owner_start", session_token|share_token, approved:{from,to,subject,body}}`
   → `{code:"waiting",requestId,expiresAt}` または `{code}`
 - `POST {action:"presence_owner_result", session_token|share_token, requestId}`
   → `{code:"received",latitude,longitude,capturedAt}` /
   `{code:"waiting"}` / `{code}`
-- 認証失敗は `{status:401,error:"unauthorized"}`
+- 認証失敗は `{status:401,error:"unauthorized"}`（403の場合もあります）
 
 presence-gas 側では、owner のメールアドレス許可リストと
 `PRESENCE_OWNER_*` などのスクリプトプロパティ
-（有効化フラグ、1回分の許可ウィンドウ、記録先スプレッドシート、
+（有効化フラグ、受付ウィンドウ、記録先スプレッドシート、
 gmail-gas 経由の送信設定）が設定されていることが前提です。
 秘密値はこのリポジトリには置きません。
 
