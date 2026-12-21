@@ -204,7 +204,7 @@ export function registerHistoryTools(store, history, scope = globalThis) {
     const tool = (name, description, inputSchema, execute, readOnlyHint = false) => ({
       name, description, inputSchema, annotations: { readOnlyHint },
       execute(input = {}, context) {
-        if (!isCurrent() || store.authMode !== "owner" || store.historyPlacesAccess !== "allowed" || store.endpointError) return error("not_signed_in");
+        if (!isCurrent() || !store.isAuthenticated || store.historyPlacesAccess !== "allowed" || store.endpointError) return error("not_signed_in");
         if ((context?.signal ?? context)?.aborted) return error("cancelled");
         return execute(input);
       },
