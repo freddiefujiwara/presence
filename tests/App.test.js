@@ -77,15 +77,15 @@ describe("App", () => {
     expect(wrapper.find('[title="サインアウト"]').exists()).toBe(true);
   });
 
-  it("shows link management and sign-out in share mode", async () => {
+  it("hides link management and sign-out in share mode", async () => {
     mockDraftFetch();
     sessionStorage.setItem(SHARE_TOKEN_STORAGE_KEY, "dummy-share");
     const wrapper = mount(App);
     await flushPromises();
-    expect(wrapper.text()).toContain("マジックリンク");
-    expect(wrapper.text()).toContain("今すぐ無効化する");
+    expect(wrapper.text()).not.toContain("マジックリンク");
+    expect(wrapper.text()).not.toContain("今すぐ無効化する");
     expect(wrapper.get('header nav a[href="/presence/list"]').text()).toBe("イベント履歴");
-    expect(wrapper.find('[title="サインアウト"]').exists()).toBe(true);
+    expect(wrapper.find('[title="サインアウト"]').exists()).toBe(false);
   });
 
   it("shows the expired-link screen for a refused share token", async () => {
@@ -400,7 +400,7 @@ describe('/presence/list', () => {
     expect(wrapper.text()).not.toContain('受付を開く');
     expect(wrapper.text()).not.toContain('マジックリンク');
     expect(wrapper.find('form').exists()).toBe(false);
-    expect(wrapper.find('[title="サインアウト"]').exists()).toBe(true);
+    expect(wrapper.find('[title="サインアウト"]').exists()).toBe(false);
     expect(location.hash).toBe('');
     expect(sessionStorage.getItem(SHARE_TOKEN_STORAGE_KEY)).toBe('dummy-share');
     expect(fetchMock).toHaveBeenCalledTimes(1);

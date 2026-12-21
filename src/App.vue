@@ -135,7 +135,7 @@ watch(
             ◐
           </button>
           <button
-            v-if="presenceStore.isAuthenticated"
+            v-if="presenceStore.authMode === 'owner'"
             class="icon-button"
             type="button"
             title="サインアウト"
@@ -186,7 +186,7 @@ watch(
       <EventsList v-else-if="isEventsList && presenceStore.isAuthenticated && !presenceStore.endpointError" />
       <template v-else-if="!isEventsList">
         <PresenceCard />
-        <ShareSessionCard v-if="presenceStore.isAuthenticated" />
+        <ShareSessionCard v-if="presenceStore.authMode === 'owner'" />
       </template>
     </main>
   </div>
