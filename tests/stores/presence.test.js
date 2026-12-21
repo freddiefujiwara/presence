@@ -1462,7 +1462,7 @@ describe("presence store", () => {
       // refreshReception settles, then the draft fetch starts.
       await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
       expect(store.preparing).toBe(true);
-      resolveFetch(jsonResponse({ ok: true, draft: DRAFT }));
+      resolveFetch(jsonResponse({ ok: true, ...DRAFT }));
       await pending;
       expect(store.preparing).toBe(false);
       expect(store.gasBusy).toBe(false);
