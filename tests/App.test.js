@@ -128,4 +128,32 @@ describe("App", () => {
     );
   });
 
+  it("shows the update banner when a new version is deployed", async () => {
+    const script = document.createElement("script");
+    script.src = "https://example.com/presence/assets/index-aaa.js";
+    document.head.appendChild(script);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url) => {
+        if (String(url).includes("example.com")) {
+          return {
+            ok: true,
+            text: async () =>
+              '<script src="/presence/assets/index-bbb.js"></script>',
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ code: "closed", active: false, remainingSec: 0 }),
+        };
+      }),
+    );
+    const wrapper = mount(App);
+    await flushPromises();
+    expect(wrapper.text()).toContain("新しい版があります");
+    expect(wrapper.get(".update-bar-button").text()).toBe("更新");
+    script.remove();
+  });
+
 });

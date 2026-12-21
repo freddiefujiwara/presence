@@ -1440,6 +1440,7 @@ describe("presence store", () => {
   describe("busy disables", () => {
     it("disables the request button while the draft is being fetched", async () => {
       const store = signInOwner();
+      store.reception.active = true;
       let resolveFetch;
       const fetchMock = vi.fn(
         () =>
@@ -1468,18 +1469,11 @@ describe("presence store", () => {
       expect(store.draft).toEqual(DRAFT);
     });
 
-    it("blocks reception open and close while preparing or waiting", async () => {
+    it("blocks reception open and close while preparing", async () => {
       const store = signInOwner();
       store.reception = { ...store.reception, active: true, expiresAt: FUTURE };
       const fetchMock = mockFetch();
       store.preparing = true;
-      await store.openReception();
-      await store.closeReception();
-      store.preparing = false;
-      store.phase = "waiting";
-      await store.openReception();
-      await store.closeReception();
-      store.phase = "sending";
       await store.openReception();
       await store.closeReception();
       expect(fetchMock).not.toHaveBeenCalled();
@@ -1521,7 +1515,7 @@ describe("presence store", () => {
       resolveFetch(
         jsonResponse({
           ok: true,
-          sessionToken: "dummy-session",
+          session_token: "dummy-session",
           expiresAt: FUTURE,
         }),
       );

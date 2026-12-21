@@ -496,12 +496,7 @@ export const usePresenceStore = defineStore("presence", {
      * explicit request does that.
      */
     async openReception() {
-      if (
-        this.reception.busy ||
-        this.preparing ||
-        this.phase === "sending" ||
-        this.phase === "waiting"
-      ) {
+      if (this.reception.busy || this.preparing) {
         return;
       }
       this.reception.busy = true;
@@ -531,13 +526,7 @@ export const usePresenceStore = defineStore("presence", {
     },
     /** Stop reception at once; an unconfirmed stop keeps it open. */
     async closeReception() {
-      if (
-        this.reception.busy ||
-        this.preparing ||
-        this.phase === "sending" ||
-        this.phase === "waiting" ||
-        !this.reception.active
-      ) {
+      if (this.reception.busy || this.preparing || !this.reception.active) {
         return;
       }
       this.reception.busy = true;

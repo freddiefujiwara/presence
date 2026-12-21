@@ -4,6 +4,7 @@ import { useUiStore } from "@/stores/ui";
 import { usePresenceStore } from "@/stores/presence";
 import PresenceCard from "@/components/PresenceCard.vue";
 import ShareSessionCard from "@/components/ShareSessionCard.vue";
+import { buildReloadUrl, detectNewVersion } from "@/domain/versionCheck";
 
 const uiStore = useUiStore();
 uiStore.applyToDocument();
@@ -62,7 +63,32 @@ function loadGoogleScript() {
   document.head.appendChild(script);
 }
 
+// 新しい版が配信されていたら知らせる。ホーム画面のアプリでは
+// 開いた時点の JS が保持され続けるため、起動時と前面復帰の
+// ときに、間隔を空けて配信中の HTML と見比べる (versionCheck)。
+const updateAvailable = ref(false);
+let lastVersionCheckAt = 0;
+const VERSION_CHECK_INTERVAL_MS = 5 * 60_000;
+
+async function maybeCheckForNewVersion() {
+  if (updateAvailable.value) return;
+  const now = Date.now();
+  if (now - lastVersionCheckAt < VERSION_CHECK_INTERVAL_MS) return;
+  lastVersionCheckAt = now;
+  if (await detectNewVersion()) updateAvailable.value = true;
+}
+
+function applyAppUpdate() {
+  window.location.replace(buildReloadUrl());
+}
+
 onMounted(() => {
+  maybeCheckForNewVersion();
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      maybeCheckForNewVersion();
+    }
+  });
   presenceStore.init();
   if (presenceStore.isAuthenticated && !presenceStore.endpointError) {
     presenceStore.prepare(false);
@@ -82,6 +108,12 @@ watch(
 
 <template>
   <div class="layout">
+    <div v-if="updateAvailable" class="update-bar" role="status">
+      <span>新しい版があります</span>
+      <button type="button" class="update-bar-button" @click="applyAppUpdate">
+        更新
+      </button>
+    </div>
     <header class="header">
       <h1>Presence</h1>
       <div class="header-actions">
@@ -154,6 +186,27 @@ watch(
 </template>
 
 <style scoped>
+.update-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border: 1px solid var(--border, #8884);
+  border-radius: 12px;
+  font-size: 14px;
+}
+
+.update-bar-button {
+  padding: 6px 16px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
 .google-login-busy {
   opacity: 0.5;
   pointer-events: none;
