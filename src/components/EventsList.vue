@@ -72,7 +72,10 @@ onUnmounted(() => {
             <tr v-for="(event, index) in events" :key="index">
               <td>{{ timestamp(event.timestamp) }}</td>
               <td>{{ event.person }}</td>
-              <td>{{ event.place || '-' }}</td>
+              <td>
+                {{ event.place || '-' }}
+                <small v-if="event.coordinateSource === 'preset'" class="preset-point">(基準点)</small>
+              </td>
               <td>{{ event.action }}</td>
               <td>{{ event.latitude ?? '-' }}</td>
               <td>{{ event.longitude ?? '-' }}</td>
@@ -90,6 +93,7 @@ table { width: 100%; border-collapse: collapse; }
 th, td { padding: 8px 12px; text-align: left; white-space: nowrap; }
 th { color: var(--muted); }
 td { border-top: 1px solid var(--border); }
+.preset-point { color: var(--muted); }
 .scroll-hint { display: none; margin: 0 0 6px; font-size: .85rem; }
 @media (max-width: 640px) {
   .scroll-hint { display: block; }
