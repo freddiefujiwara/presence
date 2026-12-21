@@ -1,10 +1,12 @@
 <script setup>
+import { registerPresenceTools } from "@/webmcp";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { usePresenceStore } from "@/stores/presence";
 import { formatDraft } from "@/domain/presence";
 
 const store = usePresenceStore();
 const dialog = ref(null);
+let toolRegistration = null;
 
 const draftText = computed(() => (store.draft ? formatDraft(store.draft) : ""));
 
@@ -44,10 +46,12 @@ function onPageHide() {
 }
 
 onMounted(() => {
+  toolRegistration = registerPresenceTools(store);
   window.addEventListener("pagehide", onPageHide);
 });
 
 onBeforeUnmount(() => {
+  toolRegistration?.abort();
   window.removeEventListener("pagehide", onPageHide);
   store.stopPolling();
   store.stopReceptionTimer();
