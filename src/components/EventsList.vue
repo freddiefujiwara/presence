@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { usePresenceStore } from "@/stores/presence";
 import { registerHistoryTools } from "@/webmcp";
+import { coarseMapPoint, lookupPlace } from "@/domain/resultMap";
 
 const presence = usePresenceStore();
 const events = ref(null);
@@ -12,6 +13,8 @@ const latitude = ref("");
 const longitude = ref("");
 const nameInput = ref(null);
 const mapLinks = new Map();
+const lookupStates = ref(new Map());
+const lookupControllers = new Map();
 const saving = ref(false);
 const saveStatus = ref("");
 let historyTools;
@@ -30,13 +33,50 @@ function mapsUrl(event) {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${event.latitude},${event.longitude}`)}`;
 }
 
+function pendingPlacePoint(event) {
+  if (!owner.value || event.resolvedPlace?.name || event.coordinateSource === "preset" ||
+      event.place !== "iphone") return null;
+  return coarseMapPoint(event.latitude, event.longitude);
+}
+
+function placeName(event) {
+  return event.resolvedPlace?.name ||
+    (owner.value && lookupStates.value.get(event)?.name) || event.place;
+}
+
+async function showPlaceName(event) {
+  const point = pendingPlacePoint(event);
+  if (!point || lookupControllers.has(event) || lookupStates.value.get(event)?.name) return;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  lookupControllers.set(event, controller);
+  lookupStates.value.set(event, { loading: true });
+  try {
+    const result = await lookupPlace(point, controller.signal);
+    if (lookupControllers.get(event) === controller) {
+      lookupStates.value.set(event, { name: controller.signal.aborted ? "" : result });
+    }
+  } catch {
+    if (lookupControllers.get(event) === controller) lookupStates.value.set(event, { name: "" });
+  } finally {
+    clearTimeout(timer);
+    if (lookupControllers.get(event) === controller) lookupControllers.delete(event);
+  }
+}
+
+function clearLookups() {
+  for (const controller of lookupControllers.values()) controller.abort();
+  lookupControllers.clear();
+  lookupStates.value.clear();
+}
+
 function eventAt(row) {
   return !loading.value && Number.isInteger(row) && row > 0 ? events.value?.[row - 1] : null;
 }
 
 async function preparePlace(event, label = "") {
   if (!owner.value || saving.value || !mapsUrl(event)) return false;
-  name.value = label || (event.resolvedPlace?.source === "gsi" ? event.resolvedPlace.name : "");
+  name.value = label || (event.resolvedPlace?.source === "gsi" ? event.resolvedPlace.name : lookupStates.value.get(event)?.name || "");
   latitude.value = event.latitude;
   longitude.value = event.longitude;
   saveStatus.value = "";
@@ -67,8 +107,8 @@ async function savePlace() {
 const history = {
   list: () => loading.value || events.value === null ? { ok: false, code: "not_loaded" } : {
     ok: true, rows: events.value.slice(0, 50).map((event, index) => ({
-      row: index + 1, place: event.resolvedPlace?.name || event.place,
-      source: event.resolvedPlace?.source || null, hasMap: Boolean(mapsUrl(event)),
+      row: index + 1, place: placeName(event),
+      source: event.resolvedPlace?.source || (owner.value && lookupStates.value.get(event)?.name ? "gsi" : null), hasMap: Boolean(mapsUrl(event)),
     })),
   },
   async prepare(row, label) {
@@ -99,6 +139,7 @@ function timestamp(value) {
 }
 
 async function load() {
+  clearLookups();
   loading.value = true;
   const epoch = ++requestEpoch;
   const result = await presence.listEvents();
@@ -112,6 +153,7 @@ function hideEvents() {
   historyTools?.abort();
   name.value = latitude.value = longitude.value = saveStatus.value = "";
   mapLinks.clear();
+  clearLookups();
   requestEpoch++;
   events.value = null;
   loading.value = true;
@@ -125,7 +167,10 @@ onMounted(() => {
   syncHistoryTools();
   load();
 });
-watch(owner, syncHistoryTools);
+watch(owner, (allowed) => {
+  if (!allowed) clearLookups();
+  syncHistoryTools();
+});
 onUnmounted(() => {
   hideEvents();
   window.removeEventListener("pagehide", hideEvents);
@@ -150,6 +195,7 @@ onUnmounted(() => {
       </div>
       <p v-if="saveStatus" :role="saveStatus === 'saved' ? 'status' : 'alert'">{{ saveMessages[saveStatus] || saveMessages.unavailable }}</p>
       <p class="meta gsi-note">未登録のiPhone実測点が別々の日に同じ範囲に記録された場合のみ、丸めた代表点で町字名を補足します。
+        それ以外のiPhone実測点は「地名を表示」を押すと、その行の概略座標だけを国土地理院に送ります。
         出典：<a href="https://maps.gsi.go.jp/" rel="noreferrer">国土地理院</a>（イベント履歴に合わせて加工）</p>
     </form>
     <p v-if="loading" class="meta" role="status">読み込み中…</p>
@@ -178,8 +224,18 @@ onUnmounted(() => {
               <td>{{ timestamp(event.timestamp) }}</td>
               <td>{{ event.person }}</td>
               <td>
-                {{ event.resolvedPlace?.name || event.place || '-' }}
+                {{ placeName(event) || '-' }}
                 <small v-if="event.resolvedPlace?.source === 'gsi'" class="preset-point">(町字名)</small>
+                <template v-if="pendingPlacePoint(event)">
+                  <small v-if="lookupStates.get(event)?.name" class="preset-point">(町字名)</small>
+                  <button v-else type="button" class="theme-toggle point-button"
+                    :disabled="lookupStates.get(event)?.loading" @click="showPlaceName(event)">
+                    {{ lookupStates.get(event)?.loading ? '確認中…' : '地名を表示' }}
+                  </button>
+                  <small v-if="lookupStates.get(event)?.name === ''" class="preset-point" role="status">
+                    地名を取得できませんでした
+                  </small>
+                </template>
                 <small v-if="event.coordinateSource === 'preset'" class="preset-point">(基準点)</small>
               </td>
               <td>{{ event.action }}</td>
