@@ -77,13 +77,13 @@ describe("App", () => {
     expect(wrapper.find('[title="ログアウト"]').exists()).toBe(true);
   });
 
-  it("hides the issuing card in share mode", async () => {
+  it("hides link management and sign-out in share mode", async () => {
     mockDraftFetch();
     sessionStorage.setItem(SHARE_TOKEN_STORAGE_KEY, "dummy-share");
     const wrapper = mount(App);
     await flushPromises();
-    expect(wrapper.text()).toContain("一時アクセスリンクで表示中です。");
     expect(wrapper.text()).not.toContain("マジックリンク");
+    expect(wrapper.text()).not.toContain("今すぐ無効化する");
     expect(wrapper.get('header nav a[href="/presence/list"]').text()).toBe("イベント履歴");
     expect(wrapper.get('[title="ログアウト"]').text()).toBe("ログアウト");
   });
@@ -300,6 +300,97 @@ describe('/presence/list', () => {
     }
   });
 
+  it('looks up only the selected unresolved iPhone history row', async () => {
+    setOwner();
+    const events = [
+      { place: 'iphone', timestamp: '2026-01-01T01:00:00Z', latitude: 35.681432, longitude: 139.767123 },
+      { place: 'iphone', timestamp: '2026-01-01T02:00:00Z', latitude: 34.700, longitude: 135.500 },
+      { place: 'registered', timestamp: '2026-01-01T03:00:00Z', latitude: 43.060, longitude: 141.350,
+        resolvedPlace: { source: 'registered', name: '登録済み地点' } },
+      { place: 'iphone', timestamp: '2026-01-01T04:00:00Z', latitude: 43.060, longitude: 141.350,
+        coordinateSource: 'preset' },
+    ];
+    const fetchMock = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ events, placesAccess: 'allowed' }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ results: { muniCd: '13101', lv01Nm: '丸の内一丁目' } }) })
+      .mockResolvedValueOnce({ ok: true, text: async () => `GSI.MUNI_ARRAY["13101"] = '13,東京都,13101,千代田区';` });
+    vi.stubGlobal('fetch', fetchMock);
+    const wrapper = mount(App);
+    await flushPromises();
+    const rows = wrapper.findAll('tbody tr');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(rows[2].text()).toContain('登録済み地点');
+    expect(wrapper.findAll('tbody button').filter(btn => btn.text() === '地名を表示')).toHaveLength(2);
+    await rows[0].get('td:nth-child(3) button').trigger('click');
+    await flushPromises();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(new URL(fetchMock.mock.calls[1][0]).searchParams.toString()).toBe('lat=35.681&lon=139.767');
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ credentials: 'omit', referrerPolicy: 'no-referrer' });
+    expect(rows[0].text()).toContain('東京都千代田区丸の内一丁目');
+    expect(rows[1].text()).toContain('地名を表示');
+    wrapper.unmount();
+  });
+
+  it('looks up only an already-visible iPhone coordinate in magic-link history', async () => {
+    window.history.replaceState(null, '', '/presence/list/#share=dummy-share');
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ events: [
+        { place: 'iphone', timestamp: '2026-01-01T01:00:00Z', latitude: 35.681432, longitude: 139.767123 },
+        { place: 'iphone', timestamp: '2026-01-01T02:00:00Z' },
+      ] }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ results: { muniCd: '13101', lv01Nm: '丸の内一丁目' } }) })
+      .mockResolvedValueOnce({ ok: true, text: async () => `GSI.MUNI_ARRAY["13101"] = '13,東京都,13101,千代田区';` });
+    vi.stubGlobal('fetch', fetchMock);
+    const wrapper = mount(App);
+    await flushPromises();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(wrapper.find('form').exists()).toBe(false);
+    const buttons = wrapper.findAll('tbody button');
+    expect(buttons.map(button => button.text())).toEqual(['地名を表示']);
+    await buttons[0].trigger('click');
+    await flushPromises();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(new URL(fetchMock.mock.calls[1][0]).searchParams.toString()).toBe('lat=35.681&lon=139.767');
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ credentials: 'omit', referrerPolicy: 'no-referrer' });
+    expect(wrapper.get('tbody').text()).toContain('丸の内一丁目');
+    expect(wrapper.text()).not.toContain('この地点を使う');
+    wrapper.unmount();
+  });
+
+  it('renders the same private labels, registration form and history tools when a magic link is authorized', async () => {
+    window.history.replaceState(null, '', '/presence/list/#share=dummy-share');
+    const tools = [];
+    Object.defineProperty(document, 'modelContext', { configurable: true, value: {
+      registerTool: tool => tools.push(tool),
+    } });
+    const fetchMock = vi.fn(async (_url, options) => ({ ok: true, json: async () =>
+      JSON.parse(options.body).action === 'presence_owner_register_place' ? { ok: true } : {
+        placesAccess: 'allowed', events: [
+          { place: 'iphone', timestamp: '2026-01-01T01:00:00Z', latitude: 35.681, longitude: 139.767,
+            resolvedPlace: { name: '登録済み地点', source: 'registered' } },
+        ],
+      },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const wrapper = mount(App);
+    try {
+      await flushPromises();
+      expect(wrapper.get('tbody').text()).toContain('登録済み地点');
+      const places = tools.find(tool => tool.name === 'presence_history_places');
+      expect(places.execute().rows[0].place).toBe('登録済み地点');
+      await wrapper.get('tbody button').trigger('click');
+      await wrapper.get('form input').setValue('別の名前');
+      await wrapper.get('form').trigger('submit');
+      await flushPromises();
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+        action: 'presence_owner_register_place', share_token: 'dummy-share', name: '別の名前',
+        latitude: 35.681, longitude: 139.767,
+      });
+    } finally {
+      wrapper.unmount();
+      delete document.modelContext;
+    }
+  });
+
   it('does not show registration for an older owner login until reauthenticated', async () => {
     setOwner();
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ events: [], placesAccess: 'reauthenticate' }) })));
@@ -331,7 +422,7 @@ describe('/presence/list', () => {
     expect(new URL(url).search).toBe('');
     expect(options.method).toBe('POST');
     expect(options.cache).toBe('no-store');
-    expect(JSON.parse(options.body)).toEqual({ action: 'presence_owner_events', share_token: 'dummy-share' });
+    expect(JSON.parse(options.body)).toEqual({ action: 'presence_owner_events', share_token: 'dummy-share', resolvePlaces: true });
   });
 
   it('hides history while signed out', async () => {

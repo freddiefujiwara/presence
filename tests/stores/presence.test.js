@@ -277,6 +277,17 @@ describe("presence store", () => {
   });
 
   describe("issueShare / revokeShare", () => {
+    it("does not send link-management requests from a magic link", async () => {
+      const fetchMock = mockFetch();
+      sessionStorage.setItem(SHARE_TOKEN_STORAGE_KEY, "dummy-share");
+      const store = usePresenceStore();
+      store.init();
+      await expect(store.issueShare()).rejects.toThrow("Googleログインが必要です");
+      await expect(store.revokeShare()).rejects.toThrow("Googleログインが必要です");
+      expect(store.authMode).toBe("share");
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
     it("issues a one-month magic link", async () => {
       const fetchMock = mockFetch(
         jsonResponse({

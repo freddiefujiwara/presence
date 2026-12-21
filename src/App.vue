@@ -185,9 +185,6 @@ watch(
       </section>
       <EventsList v-else-if="isEventsList && presenceStore.isAuthenticated && !presenceStore.endpointError" />
       <template v-else-if="!isEventsList">
-        <p v-if="presenceStore.authMode === 'share'" class="meta">
-          一時アクセスリンクで表示中です。
-        </p>
         <PresenceCard />
         <ShareSessionCard v-if="presenceStore.authMode === 'owner'" />
       </template>

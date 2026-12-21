@@ -107,7 +107,7 @@ onUnmounted(() => {
   <section class="table-wrap" style="margin-top: 16px" :aria-busy="busy">
     <h2 class="section-title">マジックリンク</h2>
     <p class="meta">
-      ログイン不要で1か月間有効なURLです。リンクを持っている人は、位置取得の依頼と、緯度・経度を含むイベント履歴の閲覧ができます。共有先にはご注意ください。新しいURLを発行すると、前のURLは無効になります。この画面を閉じると発行したURLは再表示できません。
+      リンクは1か月間有効です。リンクを持っている人は、位置取得の依頼や、履歴・登録された地点名の閲覧と地点登録ができます。発行・再発行・無効化はGoogleログイン時のみ可能です。新しいURLを発行すると前のURLは無効になり、この画面を閉じると発行したURLは再表示できません。
     </p>
     <p v-if="busy" class="meta busy-note" role="status">
       <span class="spinner" aria-hidden="true" />サーバーと通信しています…
