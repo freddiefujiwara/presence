@@ -39,7 +39,7 @@ describe("PresenceCard", () => {
       "受付を開くだけでは位置取得もメール送信もしません。",
     );
     const button = wrapper.get("button.presence-request");
-    expect(button.text()).toBe("取得を依頼");
+    expect(button.text()).toBe("現在地を取得");
     expect(button.attributes("disabled")).toBeDefined();
     const open = wrapper.get("button.presence-reception-open");
     expect(open.text()).toBe("受付を開く");
@@ -75,25 +75,22 @@ describe("PresenceCard", () => {
   it("opens reception in place and then enables the request", async () => {
     const store = usePresenceStore();
     store.setCode("not_armed");
-    const fetchMock = vi.fn(async () => ({
+    const fetchMock = vi.fn(async (_url, options) => ({
       ok: true,
       status: 200,
-      json: async () => ({
-        code: "open",
-        active: true,
-        expiresAt: "2999-01-01T00:00:00.000Z",
-        remainingSec: 900,
-      }),
+      json: async () => JSON.parse(options.body).action === "presence_owner_draft"
+        ? { code: "draft", ...DRAFT }
+        : { code: "open", active: true, expiresAt: "2999-01-01T00:00:00.000Z", remainingSec: 900 },
     }));
     vi.stubGlobal("fetch", fetchMock);
     const wrapper = mount(PresenceCard);
     await wrapper.get("button.presence-reception-open").trigger("click");
     await flushPromises();
-    // Opening alone made exactly one call, to the open action.
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body).action).toBe(
-      "presence_reception_open",
-    );
+    // Read the exact preview on opening, but never start a request.
+    expect(fetchMock.mock.calls.map(([, options]) => JSON.parse(options.body).action)).toEqual([
+      "presence_reception_open", "presence_reception_status", "presence_owner_draft",
+    ]);
+    expect(wrapper.text()).toContain("起動メールを1通送ります");
     expect(wrapper.text()).toContain("受付中・残り");
     expect(wrapper.find("button.presence-reception-close").exists()).toBe(true);
     expect(wrapper.find("button.presence-reception-open").exists()).toBe(false);

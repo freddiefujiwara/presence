@@ -592,6 +592,45 @@ describe("presence store", () => {
     });
   });
 
+  describe("one-click location request", () => {
+    it("sends only the displayed draft, disables while sending, and does not retry", async () => {
+      const store = signInOwner();
+      store.reception.active = true;
+      const approved = { ...DRAFT };
+      delete approved.code;
+      store.requestPreview = approved;
+      let release;
+      const fetcher = vi.fn()
+        .mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }))
+        .mockResolvedValueOnce(jsonResponse({ code: "closed" }));
+      vi.stubGlobal("fetch", fetcher);
+      const first = store.requestLocationOnce();
+      expect(store.buttonDisabled).toBe(true);
+      await store.requestLocationOnce();
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({
+        action: "presence_owner_start", session_token: "dummy-session", approved,
+      });
+      release(jsonResponse({ code: "expired" }));
+      await first;
+      expect(fetcher.mock.calls.filter(([, options]) =>
+        JSON.parse(options.body).action === "presence_owner_start")).toHaveLength(1);
+      expect(store.requestPreview).toBeNull();
+    });
+
+    it("cannot send without an open reception or preview, or while a WebMCP draft is under review", async () => {
+      const store = signInOwner();
+      const mock = mockFetch();
+      await store.requestLocationOnce();
+      store.requestPreview = { ...DRAFT };
+      await store.requestLocationOnce();
+      store.reception.active = true;
+      store.draft = { ...DRAFT };
+      await store.requestLocationOnce();
+      expect(mock).not.toHaveBeenCalled();
+    });
+  });
+
   describe("sendDraft", () => {
     function armDraft(store) {
       store.reception.active = true;
@@ -683,7 +722,7 @@ describe("presence store", () => {
       expect(store.locationText).toBe("");
       expect(store.statusText).toBe("受付中です");
       expect(store.reception.active).toBe(true);
-      expect(store.buttonLabel).toBe("取得を依頼");
+      expect(store.buttonLabel).toBe("現在地を取得");
       expect(store.buttonDisabled).toBe(false);
     });
 

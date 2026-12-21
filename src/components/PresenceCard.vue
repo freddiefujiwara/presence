@@ -10,6 +10,17 @@ const dialog = ref(null);
 let toolRegistration = null;
 
 const draftText = computed(() => (store.draft ? formatDraft(store.draft) : ""));
+const previewText = computed(() => (store.requestPreview ? formatDraft(store.requestPreview) : ""));
+const locationButtonDisabled = computed(() => store.buttonDisabled ||
+  (!store.locationText && (store.gasBusy || Boolean(store.draft) || !store.requestPreview)));
+async function openReceptionAndPreview() {
+  await store.openReception();
+  if (store.reception.active) await store.prepare(false);
+}
+async function onLocationClick() {
+  if (store.locationText) await store.requestDraft();
+  else await store.requestLocationOnce();
+}
 
 // Why the request button cannot be used right now. Reception being
 // closed is the common case, and the open control sits right above
@@ -116,7 +127,7 @@ onBeforeUnmount(() => {
             class="theme-toggle presence-reception-open"
             type="button"
             :disabled="store.gasBusy || store.phase === 'checking'"
-            @click="store.openReception()"
+            @click="openReceptionAndPreview()"
           >
             受付を開く
           </button>
@@ -127,7 +138,7 @@ onBeforeUnmount(() => {
       </p>
       <p class="meta">
         <small>
-          受付を開くだけでは位置取得もメール送信もしません。取得は「取得を依頼」で
+          受付を開くだけでは位置取得もメール送信もしません。取得は「現在地を取得」で
           明示依頼した都度だけ、概略位置を1回取得します。
         </small>
       </p>
@@ -139,16 +150,26 @@ onBeforeUnmount(() => {
       <button
         class="theme-toggle presence-request"
         type="button"
-        :disabled="store.buttonDisabled"
-        @click="store.requestDraft()"
+        :disabled="locationButtonDisabled"
+        :aria-describedby="!store.locationText ? 'presence-mail-note' : undefined"
+        @click="onLocationClick"
       >
         {{ store.buttonLabel }}
       </button>
     </p>
+    <p v-if="!store.locationText" id="presence-mail-note" class="meta">
+      <small>起動メールを1通送ります。<template v-if="store.requestPreview"> 宛先：{{ store.requestPreview.to }}</template></small>
+    </p>
+    <details v-if="store.reception.active && previewText && !store.locationText">
+      <summary>起動メールの内容</summary>
+      <pre class="presence-draft">{{ previewText }}</pre>
+    </details>
+    <button v-if="store.reception.active && !store.requestPreview && !store.gasBusy && !store.locationText"
+      class="theme-toggle" type="button" @click="store.prepare(false)">下書きを読み込む</button>
     <p class="meta">
       <small>
         明示依頼の都度、取得時刻と概略位置を presence-events-sheet の
-        owner_location_once に1件記録します。メールは下書き確認後に1通だけ送ります。
+        owner_location_once に1件記録します。時間切れやエラー時も自動では再送しません。
         地名表示には、概略座標のみを国土地理院に送ります。
       </small>
     </p>

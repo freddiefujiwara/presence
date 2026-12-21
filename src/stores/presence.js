@@ -128,6 +128,7 @@ export const usePresenceStore = defineStore("presence", {
     statusText: "準備を確認中です",
     detailText: DEFAULT_DETAIL,
     draft: null,
+    requestPreview: null,
     locationText: "",
     locationPoint: null,
     // Bumped to stop an in-flight polling loop (sign-out, unmount).
@@ -141,7 +142,7 @@ export const usePresenceStore = defineStore("presence", {
     showLoginGate: (state) =>
       state.authMode === "none" && !state.shareExpired,
     buttonLabel: (state) =>
-      state.locationText ? "表示を消す" : "取得を依頼",
+      state.locationText ? "表示を消す" : "現在地を取得",
     receptionRemainingText: (state) =>
       formatReceptionRemaining(state.reception.remainingSec),
     // Any GAS call in flight: every action button on the page is
@@ -437,6 +438,7 @@ export const usePresenceStore = defineStore("presence", {
     },
     /** Forget reception locally and stop its countdown (logout etc.). */
     resetReception() {
+      this.requestPreview = null;
       this.stopReceptionTimer();
       this.reception = {
         active: false,
@@ -473,6 +475,7 @@ export const usePresenceStore = defineStore("presence", {
         this.reception.remainingSec = remainingSec;
         return;
       }
+      this.requestPreview = null;
       this.reception.active = false;
       this.reception.expiresAt = "";
       this.reception.remainingSec = 0;
@@ -515,6 +518,7 @@ export const usePresenceStore = defineStore("presence", {
       if (code === "open") {
         code = "unavailable";
       }
+      this.requestPreview = null;
       this.reception.active = false;
       this.reception.expiresAt = "";
       this.reception.remainingSec = 0;
@@ -650,6 +654,7 @@ export const usePresenceStore = defineStore("presence", {
         return;
       }
       this.preparing = true;
+      this.requestPreview = null;
       try {
         await this.prepareOnce(showDraft);
       } finally {
@@ -691,14 +696,17 @@ export const usePresenceStore = defineStore("presence", {
       this.code = "";
       this.statusText = "受付中です";
       this.detailText = DEFAULT_DETAIL;
-      if (showDraft) {
-        this.draft = {
-          from: json.from,
-          to: json.to,
-          subject: json.subject,
-          body: json.body,
-        };
-      }
+      const preview = { from: json.from, to: json.to, subject: json.subject, body: json.body };
+      this.requestPreview = preview;
+      if (showDraft) this.draft = preview;
+    },
+    // This action is only called by an explicit UI press on the displayed
+    // draft. WebMCP continues to use its separate draft/confirmation path.
+    async requestLocationOnce() {
+      if (this.gasBusy || this.draft || !this.requestPreview || !this.reception.active) return;
+      const approved = this.requestPreview;
+      this.requestPreview = null;
+      await this.sendDraft(approved);
     },
     /**
      * The request button: clear a shown location (then re-check
@@ -748,9 +756,9 @@ export const usePresenceStore = defineStore("presence", {
      * Reception stays open across requests, so its status is
      * re-fetched after every terminal result.
      */
-    async sendDraft() {
+    async sendDraft(approved = this.draft) {
       if (
-        !this.draft ||
+        !approved ||
         this.phase === "sending" ||
         this.phase === "waiting"
       ) {
@@ -763,7 +771,6 @@ export const usePresenceStore = defineStore("presence", {
         this.alignClosedStatus("closed");
         return;
       }
-      const approved = this.draft;
       this.draft = null;
       this.sendGeneration += 1;
       this.phase = "sending";
