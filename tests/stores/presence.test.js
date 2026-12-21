@@ -263,6 +263,17 @@ describe("presence store", () => {
       await store.logout();
       expect(fetchMock).not.toHaveBeenCalled();
     });
+
+    it("clears a share-link token without a server request", async () => {
+      const fetchMock = mockFetch();
+      sessionStorage.setItem(SHARE_TOKEN_STORAGE_KEY, "dummy-share");
+      const store = usePresenceStore();
+      store.init();
+      await store.logout();
+      expect(store.authMode).toBe("none");
+      expect(sessionStorage.getItem(SHARE_TOKEN_STORAGE_KEY)).toBeNull();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
   });
 
   describe("issueShare / revokeShare", () => {
