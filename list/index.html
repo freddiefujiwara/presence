@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="referrer" content="no-referrer" />
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
+    <title>Presence</title>
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Presence" />
+    <meta property="og:description" content="Presence" />
+    <meta property="og:url" content="https://freddiefujiwara.com/presence/" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Presence" />
+    <meta name="twitter:description" content="Presence" />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg">
+    <meta name="theme-color" content="#164768">
+    <script>
+      // Restore the original URL when redirected from /404.html on GitHub Pages.
+      (function () {
+        const query = window.location.search;
+        if (!query.startsWith("?/") || query.length < 3) {
+          return;
+        }
+
+        const path = query
+          .slice(2)
+          .split("&")
+          .map((part) => part.replace(/~and~/g, "&"))
+          .join("?")
+          .replace(/~1/g, ".")
+          .replace(/~0/g, "~");
+
+        const newUrl = `${window.location.pathname}${path}${window.location.hash}`;
+        window.history.replaceState(null, "", newUrl);
+      })();
+    </script>
+    <script type="module" crossorigin src="/presence/assets/index-COTpnyVN.js"></script>
+    <link rel="stylesheet" crossorigin href="/presence/assets/index-wa3nXSS2.css">
+  </head>
+  <body>
+    <div id="app"></div>
+  </body>
+</html>
