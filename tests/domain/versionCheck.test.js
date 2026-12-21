@@ -40,6 +40,7 @@ describe("versionCheck", () => {
     expect(currentEntryScriptName(docWithScripts([]))).toBeNull();
     expect(appRootUrl(docWithScripts(["https://example.com/x.js"]))).toBeNull();
     expect(currentEntryScriptName({})).toBeNull();
+    expect(currentEntryScriptName(docWithScripts([""]))).toBeNull();
     expect(appRootUrl(null)).toBeNull();
   });
 
@@ -58,6 +59,9 @@ describe("versionCheck", () => {
 
   it("treats fetch problems as unknown", async () => {
     await expect(deployedEntryScriptName(null)).resolves.toBeNull();
+    await expect(
+      deployedEntryScriptName("https://example.invalid/"),
+    ).resolves.toBeNull();
     await expect(
       deployedEntryScriptName("https://example.com/", async () => ({
         ok: false,
