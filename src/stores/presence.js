@@ -363,6 +363,7 @@ export const usePresenceStore = defineStore("presence", {
       this.draft = null;
       this.issuedShare = null;
       this.clearSession();
+      globalThis.sessionStorage?.removeItem(SHARE_TOKEN_STORAGE_KEY);
       this.authMode = "none";
       this.loginError = "";
       this.resetPresence();
