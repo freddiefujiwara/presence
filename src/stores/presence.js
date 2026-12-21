@@ -99,6 +99,7 @@ export const usePresenceStore = defineStore("presence", {
     // (magic link). Share mode never sees the link-issuing card.
     authMode: "none",
     shareExpired: false,
+    historyPlacesAccess: "",
     loginError: "",
     issuedShare: null,
     // Reception opened on this page (15 minutes by default, or
@@ -213,6 +214,7 @@ export const usePresenceStore = defineStore("presence", {
       );
     },
     clearSession() {
+      this.historyPlacesAccess = "";
       globalThis.localStorage?.removeItem(SESSION_TOKEN_STORAGE_KEY);
       globalThis.localStorage?.removeItem(SESSION_EXPIRES_STORAGE_KEY);
     },
@@ -322,12 +324,32 @@ export const usePresenceStore = defineStore("presence", {
       const token = this.authPayload()[key];
       if (!token) return null;
       try {
-        const json = await postActionJson({ action: "presence_owner_events", [key]: token }, { cache: "no-store" });
+        const payload = { action: "presence_owner_events", [key]: token };
+        if (mode === "owner") payload.resolvePlaces = true;
+        const json = await postActionJson(payload, { cache: "no-store" });
         if (this.authMode !== mode || this.authPayload()[key] !== token) return null;
         if (this.handleAuthFailure(json)) return null;
+        this.historyPlacesAccess = json?.placesAccess || "";
         return Array.isArray(json?.events) ? json.events : null;
       } catch {
         return null;
+      }
+    },
+    /** Register privately. A read-only history share cannot write. */
+    async registerHistoryPlace(place) {
+      if (ENDPOINT_ERROR || this.authMode !== "owner" || this.historyPlacesAccess !== "allowed") return "unavailable";
+      const { session_token } = this.authPayload();
+      if (!session_token) return "unavailable";
+      try {
+        const json = await postActionJson({
+          action: "presence_owner_register_place", session_token,
+          name: place.name, latitude: place.latitude, longitude: place.longitude,
+        }, { cache: "no-store" });
+        if (this.authMode !== "owner" || this.authPayload().session_token !== session_token ||
+            this.handleAuthFailure(json)) return "unavailable";
+        return json?.ok === true ? "saved" : json?.code || "unavailable";
+      } catch {
+        return "unavailable";
       }
     },
     /** Sign out: clear the local session and revoke it server-side. */

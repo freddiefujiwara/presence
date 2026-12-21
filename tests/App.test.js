@@ -202,7 +202,7 @@ describe('/presence/list', () => {
     expect(wrapper.get('tbody').text()).toContain('2026/01/01 10:00:00');
     expect(wrapper.get('tbody').text()).toContain('office');
     expect(wrapper.get('tbody').text()).toContain('recorded time');
-    expect(wrapper.findAll('tbody tr')[0].findAll('td').map((cell) => cell.text()).slice(-2)).toEqual(['0', '12.34']);
+    expect(wrapper.findAll('tbody tr')[0].findAll('td').map((cell) => cell.text()).slice(4, 6)).toEqual(['0', '12.34']);
     const nav = wrapper.get('header nav');
     expect(nav.get('a[href="/presence/"]').text()).toBe('受付');
     expect(nav.get('[aria-current="page"]').text()).toBe('イベント履歴');
@@ -213,7 +213,7 @@ describe('/presence/list', () => {
     const [url, options] = fetchMock.mock.calls[0];
     expect(new URL(url).search).toBe('');
     expect(options.method).toBe('POST');
-    expect(JSON.parse(options.body)).toEqual({ action: 'presence_owner_events', session_token: 'dummy-session' });
+    expect(JSON.parse(options.body)).toEqual({ action: 'presence_owner_events', session_token: 'dummy-session', resolvePlaces: true });
   });
 
   it('distinguishes a preset place point from a measured iPhone location', async () => {
@@ -232,6 +232,69 @@ describe('/presence/list', () => {
     expect(measured.text()).not.toContain('基準点');
   });
 
+  it('offers Maps links, private registration and WebMCP without sending anything before owner review', async () => {
+    setOwner();
+    const registered = [];
+    vi.stubGlobal('modelContext', undefined);
+    Object.defineProperty(document, 'modelContext', { configurable: true, value: {
+      registerTool: (tool) => registered.push(tool),
+    } });
+    const events = [
+      { timestamp: '2026-01-01T01:00:00Z', place: 'iphone', latitude: 0, longitude: 12.34,
+        resolvedPlace: { name: '一丁目', source: 'gsi' } },
+      { timestamp: '2026-01-01T01:00:00Z', place: 'unmapped' },
+    ];
+    const fetchMock = vi.fn(async (_url, options) => ({ ok: true, json: async () =>
+      JSON.parse(options.body).action === 'presence_owner_register_place'
+        ? { ok: true } : { events, placesAccess: 'allowed' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const wrapper = mount(App, { attachTo: document.body });
+    try {
+      await flushPromises();
+      const anchors = wrapper.findAll('tbody a');
+      expect(anchors).toHaveLength(1);
+      expect(anchors[0].attributes('href')).toBe('https://www.google.com/maps/search/?api=1&query=0%2C12.34');
+      expect(anchors[0].attributes('rel')).toBe('noopener noreferrer');
+      expect(wrapper.get('tbody').text()).toContain('一丁目 (町字名)');
+      const find = (name) => registered.find((tool) => tool.name === name);
+      const places = find('presence_history_places');
+      const prepare = find('presence_prepare_place_registration');
+      const maps = find('presence_focus_map_link');
+      expect(places.execute()).toEqual({ ok: true, rows: [
+        { row: 1, place: '一丁目', source: 'gsi', hasMap: true },
+        { row: 2, place: 'unmapped', source: null, hasMap: false },
+      ] });
+      expect(await prepare.execute({ row: 2, name: '図書館' })).toEqual({ ok: false, code: 'no_point' });
+      expect(await prepare.execute({ row: 1, name: '図書館' })).toEqual({ ok: true, confirmationRequired: true });
+      expect(maps.execute({ row: 1 })).toEqual({ ok: true });
+      expect(document.activeElement).toBe(anchors[0].element);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const fields = wrapper.findAll('form input');
+      expect(fields.map((field) => field.element.value)).toEqual(['図書館', '0', '12.34']);
+      await wrapper.get('form').trigger('submit');
+      await flushPromises();
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+        action: 'presence_owner_register_place', session_token: 'dummy-session', name: '図書館', latitude: 0, longitude: 12.34,
+      });
+      expect(wrapper.get('form').text()).toContain('地点を登録しました。');
+      wrapper.unmount();
+      expect(places.execute()).toEqual({ ok: false, code: 'not_signed_in' });
+    } finally {
+      delete document.modelContext;
+    }
+  });
+
+  it('does not show registration for an older owner login until reauthenticated', async () => {
+    setOwner();
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ events: [], placesAccess: 'reauthenticate' }) })));
+    const wrapper = mount(App);
+    await flushPromises();
+    expect(wrapper.find('form').exists()).toBe(false);
+    expect(wrapper.text()).toContain('Googleで再ログイン');
+  });
+
   it.each(['/presence/list/#share=dummy-share', '/presence/list/'])('loads history with a direct or stored magic link at %s', async (path) => {
     window.history.replaceState(null, '', path);
     if (!location.hash) sessionStorage.setItem(SHARE_TOKEN_STORAGE_KEY, 'dummy-share');
@@ -245,6 +308,7 @@ describe('/presence/list', () => {
     expect(wrapper.get('header nav [aria-current="page"]').text()).toBe('イベント履歴');
     expect(wrapper.text()).not.toContain('受付を開く');
     expect(wrapper.text()).not.toContain('マジックリンク');
+    expect(wrapper.find('form').exists()).toBe(false);
     expect(wrapper.find('[title="サインアウト"]').exists()).toBe(false);
     expect(location.hash).toBe('');
     expect(sessionStorage.getItem(SHARE_TOKEN_STORAGE_KEY)).toBe('dummy-share');
@@ -313,7 +377,7 @@ describe('/presence/list', () => {
     await flushPromises();
     for (let attempt = 0; attempt < 2; attempt++) {
       expect(wrapper.get('[role="alert"]').text()).toContain('イベント履歴を取得できませんでした');
-      await wrapper.get('main button').trigger('click');
+      await wrapper.get('main .error + button').trigger('click');
       await flushPromises();
     }
     expect(wrapper.text()).toContain('イベントはまだありません');
@@ -339,5 +403,60 @@ describe('/presence/list', () => {
     else localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, 'different-token');
     resolveFetch({ ok: true, json: async () => ({ events: [{ person: 'example' }] }) });
     await expect(pending).resolves.toBeNull();
+  });
+});
+
+
+describe('private history registration API client', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    localStorage.clear();
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  const point = { name: 'park', latitude: 0, longitude: 0 };
+
+  it('fails closed without owner history permission and a saved owner token', async () => {
+    const store = usePresenceStore();
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    for (const [mode, access] of [['share', ''], ['owner', ''], ['owner', 'allowed']]) {
+      store.authMode = mode;
+      store.historyPlacesAccess = access;
+      expect(await store.registerHistoryPlace(point)).toBe('unavailable');
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('returns known API errors, drops stale successful responses and clears rejected sessions', async () => {
+    const store = usePresenceStore();
+    const setOwner = () => {
+      store.authMode = 'owner';
+      store.historyPlacesAccess = 'allowed';
+      localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, 'mock-token');
+    };
+    const respond = (body) => ({ ok: true, json: async () => body });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(respond({ code: 'duplicate_name' }))
+      .mockResolvedValueOnce(respond(null))
+      .mockResolvedValueOnce(respond({ status: 403 }))
+      .mockRejectedValueOnce(new Error('network'))
+      .mockImplementationOnce(async () => {
+        localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, 'new-token');
+        return respond({ ok: true });
+      })
+      .mockImplementationOnce(async () => {
+        store.authMode = 'none';
+        return respond({ ok: true });
+      });
+    vi.stubGlobal('fetch', fetchMock);
+    setOwner();
+    expect(await store.registerHistoryPlace(point)).toBe('duplicate_name');
+    expect(await store.registerHistoryPlace(point)).toBe('unavailable');
+    expect(await store.registerHistoryPlace(point)).toBe('unavailable');
+    expect(store.authMode).toBe('none');
+    setOwner();
+    expect(await store.registerHistoryPlace(point)).toBe('unavailable');
+    expect(await store.registerHistoryPlace(point)).toBe('unavailable');
+    expect(await store.registerHistoryPlace(point)).toBe('unavailable');
   });
 });

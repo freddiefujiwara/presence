@@ -62,3 +62,46 @@ test("an existing magic-link session can open read-only history", async ({ page,
     { body: { action: "presence_owner_events", share_token: "synthetic-share" }, search: "" },
   ]);
 });
+
+test("the Google owner can review a private place registration before saving", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    localStorage.setItem("presence-session-token:staging", "synthetic-owner");
+    localStorage.setItem("presence-session-expires-at:staging", "2999-01-01T00:00:00Z");
+    window.historyTools = {};
+    Object.defineProperty(document, "modelContext", { value: {
+      registerTool: (tool) => { window.historyTools[tool.name] = tool; },
+    } });
+  });
+  const appOrigin = new URL(baseURL).origin;
+  const calls = [];
+  let saved = false;
+  await page.route("**/*", async (route) => {
+    const request = route.request();
+    if (new URL(request.url()).origin === appOrigin) return route.continue();
+    if (request.method() !== "POST") return route.abort();
+    const body = request.postDataJSON();
+    calls.push(body);
+    const events = [{ timestamp: "2026-01-01T01:00:00Z", person: "synthetic", place: "iphone",
+      action: "location", latitude: 1, longitude: 2,
+      resolvedPlace: saved ? { name: "図書館", source: "registered" } : { name: "一丁目", source: "gsi" } }];
+    const json = body.action === "presence_owner_register_place"
+      ? (saved = true, { ok: true }) : { events, placesAccess: "allowed" };
+    return route.fulfill({ json, headers: { "Access-Control-Allow-Origin": appOrigin } });
+  });
+  await page.goto("/presence/staging/list");
+  await expect(page.getByRole("heading", { name: "よく行く地点を登録" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Google Maps" })).toHaveAttribute("href",
+    "https://www.google.com/maps/search/?api=1&query=1%2C2");
+  await expect(page.getByText("一丁目 (町字名)")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => Boolean(window.historyTools.presence_prepare_place_registration))).toBe(true);
+  await page.evaluate(() => window.historyTools.presence_prepare_place_registration.execute({ row: 1, name: "図書館" }));
+  await expect(page.getByLabel("地点名")).toHaveValue("図書館");
+  await expect(page.getByLabel("緯度")).toHaveValue("1");
+  expect(calls).toHaveLength(1);
+  await page.getByRole("button", { name: "登録する" }).click();
+  await expect(page.getByRole("table")).toContainText("図書館");
+  expect(calls.map(({ action }) => action)).toEqual([
+    "presence_owner_events", "presence_owner_register_place", "presence_owner_events",
+  ]);
+});
