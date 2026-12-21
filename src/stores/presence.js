@@ -1,3 +1,4 @@
+import { coarseMapPoint } from "@/domain/resultMap";
 import { defineStore } from "pinia";
 import {
   DEFAULT_DETAIL,
@@ -128,6 +129,7 @@ export const usePresenceStore = defineStore("presence", {
     detailText: DEFAULT_DETAIL,
     draft: null,
     locationText: "",
+    locationPoint: null,
     // Bumped to stop an in-flight polling loop (sign-out, unmount).
     pollingEpoch: 0,
     sendGeneration: 0,
@@ -712,6 +714,7 @@ export const usePresenceStore = defineStore("presence", {
         this.locationTimer = null;
       }
       this.locationText = "";
+      this.locationPoint = null;
     },
     /**
      * Send the approved draft (exactly one mail) and poll for the
@@ -803,6 +806,7 @@ export const usePresenceStore = defineStore("presence", {
             result.latitude,
             result.longitude,
           );
+          this.locationPoint = coarseMapPoint(result.latitude, result.longitude);
           this.locationTimer = setTimeout(() => {
             this.clearLocation();
             // Reception is not closed by a request, so re-check it

@@ -1,4 +1,5 @@
 <script setup>
+import PresenceResultMap from "@/components/PresenceResultMap.vue";
 import { registerPresenceTools } from "@/webmcp";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { usePresenceStore } from "@/stores/presence";
@@ -69,6 +70,7 @@ onBeforeUnmount(() => {
     <p v-if="store.locationText" class="presence-location">
       {{ store.locationText }}
     </p>
+    <PresenceResultMap v-if="store.locationPoint" :point="store.locationPoint" />
     <div class="presence-reception">
       <p class="meta presence-reception-title">受付</p>
       <template v-if="store.reception.active">
@@ -147,6 +149,7 @@ onBeforeUnmount(() => {
       <small>
         明示依頼の都度、取得時刻と概略位置を presence-events-sheet の
         owner_location_once に1件記録します。メールは下書き確認後に1通だけ送ります。
+        地名表示には、概略座標のみを国土地理院に送ります。
       </small>
     </p>
     <dialog ref="dialog" class="presence-dialog" @close="onDialogClose">
