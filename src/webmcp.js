@@ -196,11 +196,39 @@ export function presenceTools(store, scope = globalThis, isCurrent = () => true)
 }
 
 export function registerPresenceTools(store, scope = globalThis) {
+  return registerTools((isCurrent) => presenceTools(store, scope, isCurrent), scope);
+}
+
+export function registerHistoryTools(store, history, scope = globalThis) {
+  return registerTools((isCurrent) => {
+    const tool = (name, description, inputSchema, execute, readOnlyHint = false) => ({
+      name, description, inputSchema, annotations: { readOnlyHint },
+      execute(input = {}, context) {
+        if (!isCurrent() || store.authMode !== "owner" || store.historyPlacesAccess !== "allowed" || store.endpointError) return error("not_signed_in");
+        if ((context?.signal ?? context)?.aborted) return error("cancelled");
+        return execute(input);
+      },
+    });
+    const row = { type: "integer", minimum: 1, description: "Row number from presence_history_places." };
+    return [
+      tool("presence_history_places", "Read up to 50 visible Presence history place labels and row numbers, without coordinates or new lookups.",
+        emptySchema, history.list, true),
+      tool("presence_prepare_place_registration", "Fill the private place registration form from a history row. Does not save; ask the owner to review and press the registration button.",
+        { type: "object", properties: { row, name: { type: "string", maxLength: 40 } }, required: ["row", "name"], additionalProperties: false },
+        ({ row: number, name }) => history.prepare(number, name)),
+      tool("presence_focus_map_link", "Focus the Google Maps link for a history row. Does not load Google Maps or send coordinates; the owner can open the link.",
+        { type: "object", properties: { row }, required: ["row"], additionalProperties: false },
+        ({ row: number }) => history.focusMap(number)),
+    ];
+  }, scope);
+}
+
+function registerTools(getTools, scope) {
   const modelContext = [scope.document?.modelContext, scope.navigator?.modelContext]
     .find((candidate) => typeof candidate?.registerTool === "function");
   if (!modelContext) return null;
   const controller = new AbortController();
-  for (const tool of presenceTools(store, scope, () => !controller.signal.aborted)) {
+  for (const tool of getTools(() => !controller.signal.aborted)) {
     try {
       // Failure to register any optional tool must not break normal controls.
       Promise.resolve(modelContext.registerTool(tool, { signal: controller.signal })).catch(() => {});
