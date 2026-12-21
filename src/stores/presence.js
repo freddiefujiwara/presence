@@ -80,11 +80,12 @@ async function fetchActionJson(action, params = {}) {
  * text/plain so the browser sends no CORS preflight, which Apps Script
  * web apps cannot answer; the body is still JSON.
  */
-async function postActionJson(payload) {
+async function postActionJson(payload, { cache } = {}) {
   const response = await fetch(PRESENCE_API_URL, {
     method: "POST",
     headers: { "Content-Type": "text/plain;charset=utf-8" },
     body: JSON.stringify(payload),
+    ...(cache ? { cache } : {}),
   });
   if (!response.ok) {
     throw new Error(`HTTP ${response.status}`);
@@ -177,9 +178,9 @@ export const usePresenceStore = defineStore("presence", {
      * (an expired one is dropped), else a magic-link share token from
      * the URL hash or sessionStorage.
      */
-    init({ ownerOnly = false } = {}) {
+    init() {
       const fromHash = parseShareToken(globalThis.location?.hash ?? "");
-      if (ownerOnly && fromHash) this.clearShareHash();
+      if (fromHash) this.clearShareHash();
       const sessionToken =
         globalThis.localStorage?.getItem(SESSION_TOKEN_STORAGE_KEY) ?? "";
       const sessionExpiresAt =
@@ -192,10 +193,8 @@ export const usePresenceStore = defineStore("presence", {
         this.clearSession();
         this.loginError = SESSION_EXPIRED_MESSAGE;
       }
-      if (ownerOnly) return this.authMode;
       if (fromHash) {
         globalThis.sessionStorage?.setItem(SHARE_TOKEN_STORAGE_KEY, fromHash);
-        this.clearShareHash();
       }
       const shareToken =
         globalThis.sessionStorage?.getItem(SHARE_TOKEN_STORAGE_KEY) ?? "";
@@ -315,13 +314,16 @@ export const usePresenceStore = defineStore("presence", {
       this.loginError = "";
       return true;
     },
-    /** Read history with an owner session only. A share session is never sent. */
+    /** Read history with the current owner or magic-link session. */
     async listEvents() {
-      if (ENDPOINT_ERROR || this.authMode !== "owner") return null;
-      const { session_token } = this.authPayload();
+      const mode = this.authMode;
+      if (ENDPOINT_ERROR || (mode !== "owner" && mode !== "share")) return null;
+      const key = mode === "owner" ? "session_token" : "share_token";
+      const token = this.authPayload()[key];
+      if (!token) return null;
       try {
-        const json = await postActionJson({ action: "presence_owner_events", session_token });
-        if (this.authMode !== "owner" || this.authPayload().session_token !== session_token) return null;
+        const json = await postActionJson({ action: "presence_owner_events", [key]: token }, { cache: "no-store" });
+        if (this.authMode !== mode || this.authPayload()[key] !== token) return null;
         if (this.handleAuthFailure(json)) return null;
         return Array.isArray(json?.events) ? json.events : null;
       } catch {

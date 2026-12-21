@@ -84,8 +84,7 @@ describe("App", () => {
     await flushPromises();
     expect(wrapper.text()).toContain("一時アクセスリンクで表示中です。");
     expect(wrapper.text()).not.toContain("マジックリンク");
-    expect(wrapper.find("header nav").exists()).toBe(false);
-    expect(wrapper.text()).not.toContain("イベント履歴");
+    expect(wrapper.get('header nav a[href="/presence/list"]').text()).toBe("イベント履歴");
     expect(wrapper.find('[title="サインアウト"]').exists()).toBe(false);
   });
 
@@ -233,21 +232,75 @@ describe('/presence/list', () => {
     expect(measured.text()).not.toContain('基準点');
   });
 
-  it.each(['/presence/list/#share=dummy-share', '/presence/list/'])('requires owner login even when using a share link at %s', async (path) => {
+  it.each(['/presence/list/#share=dummy-share', '/presence/list/'])('loads history with a direct or stored magic link at %s', async (path) => {
     window.history.replaceState(null, '', path);
-    sessionStorage.setItem(SHARE_TOKEN_STORAGE_KEY, 'existing-share');
+    if (!location.hash) sessionStorage.setItem(SHARE_TOKEN_STORAGE_KEY, 'dummy-share');
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ events: [
+      { timestamp: '2026-01-01T01:00:00Z', person: 'example', place: 'office', action: 'arrive' },
+    ] }) }));
+    vi.stubGlobal('fetch', fetchMock);
+    const wrapper = mount(App);
+    await flushPromises();
+    expect(wrapper.get('tbody').text()).toContain('office');
+    expect(wrapper.get('header nav [aria-current="page"]').text()).toBe('イベント履歴');
+    expect(wrapper.text()).not.toContain('受付を開く');
+    expect(wrapper.text()).not.toContain('マジックリンク');
+    expect(wrapper.find('[title="サインアウト"]').exists()).toBe(false);
+    expect(location.hash).toBe('');
+    expect(sessionStorage.getItem(SHARE_TOKEN_STORAGE_KEY)).toBe('dummy-share');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(new URL(url).search).toBe('');
+    expect(options.method).toBe('POST');
+    expect(options.cache).toBe('no-store');
+    expect(JSON.parse(options.body)).toEqual({ action: 'presence_owner_events', share_token: 'dummy-share' });
+  });
+
+  it('hides history while signed out', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     const wrapper = mount(App);
     await flushPromises();
     expect(wrapper.text()).toContain('Googleログインが必要です');
     expect(wrapper.find('header nav').exists()).toBe(false);
-    expect(wrapper.get('main a.page-link').text()).toBe('受付に戻る');
     expect(wrapper.get('main a.page-link').attributes('href')).toBe('/presence/');
+    expect(wrapper.find('table').exists()).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not display history and clears a rejected magic link', async () => {
+    window.history.replaceState(null, '', '/presence/list/#share=dummy-share');
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ status: 401 }) })));
+    const wrapper = mount(App);
+    await flushPromises();
+    expect(wrapper.text()).toContain('リンクの有効期限が切れています');
+    expect(wrapper.find('table').exists()).toBe(false);
+    expect(wrapper.find('header nav').exists()).toBe(false);
+    expect(sessionStorage.getItem(SHARE_TOKEN_STORAGE_KEY)).toBeNull();
     expect(location.hash).toBe('');
-    expect(sessionStorage.getItem(SHARE_TOKEN_STORAGE_KEY)).toBe('existing-share');
-    await expect(usePresenceStore().listEvents()).resolves.toBeNull();
+  });
+
+  it('does not send a request when the stored token disappears', async () => {
+    sessionStorage.setItem(SHARE_TOKEN_STORAGE_KEY, 'original-share');
+    const store = usePresenceStore();
+    store.init();
+    sessionStorage.clear();
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(store.listEvents()).resolves.toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('discards an in-flight response from a replaced magic link', async () => {
+    sessionStorage.setItem(SHARE_TOKEN_STORAGE_KEY, 'original-share');
+    const store = usePresenceStore();
+    store.init();
+    let resolveFetch;
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { resolveFetch = resolve; })));
+    const pending = store.listEvents();
+    sessionStorage.setItem(SHARE_TOKEN_STORAGE_KEY, 'new-share');
+    resolveFetch({ ok: true, json: async () => ({ events: [{ person: 'example' }] }) });
+    await expect(pending).resolves.toBeNull();
   });
 
   it('shows a retry on failure, then shows an empty list on success', async () => {

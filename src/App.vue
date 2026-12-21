@@ -93,7 +93,7 @@ onMounted(() => {
       maybeCheckForNewVersion();
     }
   });
-  presenceStore.init({ ownerOnly: isEventsList });
+  presenceStore.init();
   if (!isEventsList && presenceStore.isAuthenticated && !presenceStore.endpointError) {
     presenceStore.prepare(false);
   }
@@ -121,7 +121,7 @@ watch(
     <header class="header">
       <h1>Presence</h1>
       <div class="header-actions">
-        <nav v-if="presenceStore.authMode === 'owner'" class="nav" aria-label="Presence">
+        <nav v-if="presenceStore.isAuthenticated" class="nav" aria-label="Presence">
           <a :href="appBase" :aria-current="!isEventsList ? 'page' : undefined">受付</a>
           <a :href="listUrl" :aria-current="isEventsList ? 'page' : undefined">イベント履歴</a>
         </nav>
@@ -148,7 +148,7 @@ watch(
       </div>
     </header>
     <main>
-      <a v-if="isEventsList && presenceStore.authMode !== 'owner'" class="page-link" :href="appBase">受付に戻る</a>
+      <a v-if="isEventsList && !presenceStore.isAuthenticated" class="page-link" :href="appBase">受付に戻る</a>
       <p v-if="presenceStore.endpointError" class="error">
         {{ presenceStore.endpointError }}
       </p>
@@ -183,7 +183,7 @@ watch(
           VITE_GOOGLE_CLIENT_ID が未設定です。
         </p>
       </section>
-      <EventsList v-else-if="isEventsList && presenceStore.authMode === 'owner' && !presenceStore.endpointError" />
+      <EventsList v-else-if="isEventsList && presenceStore.isAuthenticated && !presenceStore.endpointError" />
       <template v-else-if="!isEventsList">
         <p v-if="presenceStore.authMode === 'share'" class="meta">
           一時アクセスリンクで表示中です。
