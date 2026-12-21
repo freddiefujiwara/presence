@@ -21,7 +21,9 @@
     "preview": "vite preview",
     "test": "vitest run --coverage",
     "test:staging": "playwright test e2e/staging.check.js",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "postbuild": "node scripts/copy-list-page.mjs dist",
+    "postbuild:staging": "node scripts/copy-list-page.mjs dist-staging"
   },
   "type": "module",
   "version": "0.1.0"

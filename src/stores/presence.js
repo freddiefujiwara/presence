@@ -176,7 +176,9 @@ export const usePresenceStore = defineStore("presence", {
      * (an expired one is dropped), else a magic-link share token from
      * the URL hash or sessionStorage.
      */
-    init() {
+    init({ ownerOnly = false } = {}) {
+      const fromHash = parseShareToken(globalThis.location?.hash ?? "");
+      if (ownerOnly && fromHash) this.clearShareHash();
       const sessionToken =
         globalThis.localStorage?.getItem(SESSION_TOKEN_STORAGE_KEY) ?? "";
       const sessionExpiresAt =
@@ -189,15 +191,10 @@ export const usePresenceStore = defineStore("presence", {
         this.clearSession();
         this.loginError = SESSION_EXPIRED_MESSAGE;
       }
-      const fromHash = parseShareToken(globalThis.location?.hash ?? "");
+      if (ownerOnly) return this.authMode;
       if (fromHash) {
         globalThis.sessionStorage?.setItem(SHARE_TOKEN_STORAGE_KEY, fromHash);
-        // Keep the token out of the address bar and history.
-        globalThis.history?.replaceState(
-          null,
-          "",
-          globalThis.location.pathname + globalThis.location.search,
-        );
+        this.clearShareHash();
       }
       const shareToken =
         globalThis.sessionStorage?.getItem(SHARE_TOKEN_STORAGE_KEY) ?? "";
@@ -206,6 +203,14 @@ export const usePresenceStore = defineStore("presence", {
         this.loginError = "";
       }
       return this.authMode;
+    },
+    clearShareHash() {
+      // Keep the token out of the address bar and history.
+      globalThis.history?.replaceState(
+        null,
+        "",
+        globalThis.location.pathname + globalThis.location.search,
+      );
     },
     clearSession() {
       globalThis.localStorage?.removeItem(SESSION_TOKEN_STORAGE_KEY);
@@ -308,6 +313,19 @@ export const usePresenceStore = defineStore("presence", {
       this.shareExpired = false;
       this.loginError = "";
       return true;
+    },
+    /** Read history with an owner session only. A share session is never sent. */
+    async listEvents() {
+      if (ENDPOINT_ERROR || this.authMode !== "owner") return null;
+      const { session_token } = this.authPayload();
+      try {
+        const json = await postActionJson({ action: "presence_owner_events", session_token });
+        if (this.authMode !== "owner" || this.authPayload().session_token !== session_token) return null;
+        if (this.handleAuthFailure(json)) return null;
+        return Array.isArray(json?.events) ? json.events : null;
+      } catch {
+        return null;
+      }
     },
     /** Sign out: clear the local session and revoke it server-side. */
     async logout() {

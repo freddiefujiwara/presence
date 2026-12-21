@@ -27,6 +27,7 @@ function mockDraftFetch() {
 describe("App", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
+    vi.stubEnv("BASE_URL", "/presence/");
     localStorage.clear();
     sessionStorage.clear();
     window.history.replaceState(null, "", "/presence/");
@@ -67,6 +68,7 @@ describe("App", () => {
     );
     expect(wrapper.text()).toContain("受付を開く");
     expect(wrapper.text()).toContain("マジックリンク");
+    expect(wrapper.get("a.page-link").attributes("href")).toBe("/presence/list");
     expect(wrapper.find('[title="サインアウト"]').exists()).toBe(true);
   });
 
@@ -156,4 +158,103 @@ describe("App", () => {
     script.remove();
   });
 
+});
+
+describe('/presence/list', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.stubEnv("BASE_URL", "/presence/");
+    localStorage.clear();
+    sessionStorage.clear();
+    window.history.replaceState(null, '', '/presence/list');
+    delete window.google;
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  const setOwner = () => {
+    localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, 'dummy-session');
+    localStorage.setItem(SESSION_EXPIRES_STORAGE_KEY, FUTURE);
+  };
+
+  it('uses only the owner events POST and displays stored events including zero coordinates', async () => {
+    setOwner();
+    const response = { events: [
+      { timestamp: '2026-01-01T01:00:00Z', person: 'owner', place: '', action: 'location', latitude: 0, longitude: 12.34 },
+      { timestamp: 'recorded time', person: 'sample', place: 'office', action: 'arrive' },
+    ] };
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => response }));
+    vi.stubGlobal('fetch', fetchMock);
+    const wrapper = mount(App);
+    await wrapper.vm.$nextTick();
+    expect(wrapper.text()).toContain('読み込み中');
+    await flushPromises();
+    expect(wrapper.findAll('tbody tr')).toHaveLength(2);
+    expect(wrapper.get('tbody').text()).toContain('2026/01/01 10:00:00');
+    expect(wrapper.get('tbody').text()).toContain('office');
+    expect(wrapper.get('tbody').text()).toContain('recorded time');
+    expect(wrapper.findAll('tbody tr')[0].findAll('td').map((cell) => cell.text()).slice(-2)).toEqual(['0', '12.34']);
+    expect(wrapper.get('a').attributes('href')).toBe('/presence/');
+    expect(wrapper.text()).not.toContain('受付を開く');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(new URL(url).search).toBe('');
+    expect(options.method).toBe('POST');
+    expect(JSON.parse(options.body)).toEqual({ action: 'presence_owner_events', session_token: 'dummy-session' });
+  });
+
+  it.each(['/presence/list/#share=dummy-share', '/presence/list/'])('requires owner login even when using a share link at %s', async (path) => {
+    window.history.replaceState(null, '', path);
+    sessionStorage.setItem(SHARE_TOKEN_STORAGE_KEY, 'existing-share');
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const wrapper = mount(App);
+    await flushPromises();
+    expect(wrapper.text()).toContain('Googleログインが必要です');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(location.hash).toBe('');
+    expect(sessionStorage.getItem(SHARE_TOKEN_STORAGE_KEY)).toBe('existing-share');
+    await expect(usePresenceStore().listEvents()).resolves.toBeNull();
+  });
+
+  it('shows a retry on failure, then shows an empty list on success', async () => {
+    setOwner();
+    const fetchMock = vi.fn().mockResolvedValueOnce({ ok: false, status: 502 })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ error: 'unknown action' }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ events: [] }) });
+    vi.stubGlobal('fetch', fetchMock);
+    const wrapper = mount(App);
+    await flushPromises();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(wrapper.get('[role="alert"]').text()).toContain('イベント履歴を取得できませんでした');
+      await wrapper.get('main button').trigger('click');
+      await flushPromises();
+    }
+    expect(wrapper.text()).toContain('イベントはまだありません');
+  });
+
+  it('returns to the Google login gate when the saved owner session is refused', async () => {
+    setOwner();
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ status: 401 }) })));
+    const wrapper = mount(App);
+    await flushPromises();
+    expect(wrapper.text()).toContain('Googleログインが必要です');
+    expect(localStorage.getItem(SESSION_TOKEN_STORAGE_KEY)).toBeNull();
+  });
+
+  it.each(['signed out', 'different token'])('discards an in-flight result if %s', async (scenario) => {
+    setOwner();
+    const store = usePresenceStore();
+    store.init();
+    let resolveFetch;
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { resolveFetch = resolve; })));
+    const pending = store.listEvents();
+    if (scenario === 'signed out') store.authMode = 'none';
+    else localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, 'different-token');
+    resolveFetch({ ok: true, json: async () => ({ events: [{ person: 'example' }] }) });
+    await expect(pending).resolves.toBeNull();
+  });
 });

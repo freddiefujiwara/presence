@@ -30,6 +30,7 @@ describe("presence store in a staging build", () => {
     vi.stubGlobal("fetch", fetchMock);
     const store = mod.usePresenceStore();
     expect(store.endpointError).toContain("VITE_GAS_ENDPOINT");
+    await expect(store.listEvents()).resolves.toBeNull();
     // Signing in reports the configuration error instead of calling
     // the production API.
     await expect(store.exchangeSession("dummy-credential")).resolves.toBe(
