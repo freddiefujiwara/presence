@@ -206,6 +206,22 @@ describe('/presence/list', () => {
     expect(JSON.parse(options.body)).toEqual({ action: 'presence_owner_events', session_token: 'dummy-session' });
   });
 
+  it('distinguishes a preset place point from a measured iPhone location', async () => {
+    setOwner();
+    const events = [
+      { timestamp: '2026-01-01T01:00:00Z', person: 'example-user', place: 'home', action: 'arrive', latitude: 10, longitude: 20, coordinateSource: 'preset' },
+      { timestamp: '2026-01-01T02:00:00Z', person: 'example-user', place: 'iphone', action: 'location', latitude: 12, longitude: 34 },
+    ];
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ events }) })));
+    const wrapper = mount(App);
+    await flushPromises();
+    const [preset, measured] = wrapper.findAll('tbody tr');
+    expect(preset.text()).toContain('example-user');
+    expect(preset.text()).toContain('home (基準点)');
+    expect(measured.text()).toContain('iphone');
+    expect(measured.text()).not.toContain('基準点');
+  });
+
   it.each(['/presence/list/#share=dummy-share', '/presence/list/'])('requires owner login even when using a share link at %s', async (path) => {
     window.history.replaceState(null, '', path);
     sessionStorage.setItem(SHARE_TOKEN_STORAGE_KEY, 'existing-share');
