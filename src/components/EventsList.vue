@@ -8,6 +8,7 @@ const presence = usePresenceStore();
 const events = ref(null);
 const loading = ref(true);
 const owner = computed(() => presence.authMode === "owner" && presence.historyPlacesAccess === "allowed");
+const canLookUpPlace = computed(() => owner.value || presence.authMode === "share");
 const name = ref("");
 const latitude = ref("");
 const longitude = ref("");
@@ -34,14 +35,14 @@ function mapsUrl(event) {
 }
 
 function pendingPlacePoint(event) {
-  if (!owner.value || event.resolvedPlace?.name || event.coordinateSource === "preset" ||
+  if (!canLookUpPlace.value || event.resolvedPlace?.name || event.coordinateSource === "preset" ||
       event.place !== "iphone") return null;
   return coarseMapPoint(event.latitude, event.longitude);
 }
 
 function placeName(event) {
   return event.resolvedPlace?.name ||
-    (owner.value && lookupStates.value.get(event)?.name) || event.place;
+    (canLookUpPlace.value && lookupStates.value.get(event)?.name) || event.place;
 }
 
 async function showPlaceName(event) {
@@ -167,6 +168,7 @@ onMounted(() => {
   syncHistoryTools();
   load();
 });
+watch(() => presence.authMode, clearLookups, { flush: "sync" });
 watch(owner, (allowed) => {
   if (!allowed) clearLookups();
   syncHistoryTools();
@@ -195,9 +197,11 @@ onUnmounted(() => {
       </div>
       <p v-if="saveStatus" :role="saveStatus === 'saved' ? 'status' : 'alert'">{{ saveMessages[saveStatus] || saveMessages.unavailable }}</p>
       <p class="meta gsi-note">未登録のiPhone実測点が別々の日に同じ範囲に記録された場合のみ、丸めた代表点で町字名を補足します。
-        それ以外のiPhone実測点は「地名を表示」を押すと、その行の概略座標だけを国土地理院に送ります。
         出典：<a href="https://maps.gsi.go.jp/" rel="noreferrer">国土地理院</a>（イベント履歴に合わせて加工）</p>
     </form>
+    <p v-if="!loading && events?.some(pendingPlacePoint)" class="meta gsi-note">
+      「地名を表示」を押した行だけ、概略座標を<a href="https://maps.gsi.go.jp/" rel="noreferrer">国土地理院</a>に送って町字名を確認します。
+    </p>
     <p v-if="loading" class="meta" role="status">読み込み中…</p>
     <template v-else-if="events === null">
       <p class="error" role="alert">イベント履歴を取得できませんでした。</p>
