@@ -22,20 +22,6 @@ async function onLocationClick() {
   else await store.requestLocationOnce();
 }
 
-// Why the request button cannot be used right now. Reception being
-// closed is the common case, and the open control sits right above
-// the button, so the reason and the remedy are visible together
-// instead of a tap that looks like it did nothing.
-const requestBlockedReason = computed(() => {
-  if (store.locationText || store.reception.active) {
-    return "";
-  }
-  if (store.phase === "state" && store.code === "not_armed") {
-    return "受付が閉じているため、取得を依頼できません。先に受付を開いてください。";
-  }
-  return "";
-});
-
 // The mail draft is reviewed in a modal dialog before anything is sent.
 watch(
   () => store.draft,
@@ -100,38 +86,52 @@ onBeforeUnmount(() => {
         </p>
       </template>
       <template v-else>
-        <p class="presence-reception-durations" role="radiogroup" aria-label="受付時間">
-          <label class="presence-reception-duration">
-            <input
-              v-model.number="store.reception.durationMinutes"
-              type="radio"
-              name="presence-reception-duration"
-              :value="15"
-              :disabled="store.gasBusy"
-            />
-            15分
-          </label>
-          <label class="presence-reception-duration">
-            <input
-              v-model.number="store.reception.durationMinutes"
-              type="radio"
-              name="presence-reception-duration"
-              :value="120"
-              :disabled="store.gasBusy"
-            />
-            2時間（外出時）
-          </label>
-        </p>
-        <p>
+        <p class="presence-reception-durations">
           <button
-            class="theme-toggle presence-reception-open"
+            v-for="option in [{ minutes: 15, label: '15分' }, { minutes: 120, label: '2時間' }]"
+            :key="option.minutes"
+            class="theme-toggle presence-one-tap"
             type="button"
+            aria-describedby="presence-mail-note"
             :disabled="store.gasBusy || store.phase === 'checking'"
-            @click="openReceptionAndPreview()"
-          >
-            受付を開く
-          </button>
+            @click="store.requestLocationWithReception(option.minutes)"
+          >{{ option.label }}だけ開いて取得</button>
         </p>
+        <details>
+          <summary>受付だけ開く</summary>
+          <p class="presence-reception-durations" role="radiogroup" aria-label="受付時間">
+            <label class="presence-reception-duration">
+              <input
+                v-model.number="store.reception.durationMinutes"
+                type="radio"
+                name="presence-reception-duration"
+                :value="15"
+                :disabled="store.gasBusy"
+              />
+              15分
+            </label>
+            <label class="presence-reception-duration">
+              <input
+                v-model.number="store.reception.durationMinutes"
+                type="radio"
+                name="presence-reception-duration"
+                :value="120"
+                :disabled="store.gasBusy"
+              />
+              2時間（外出時）
+            </label>
+          </p>
+          <p>
+            <button
+              class="theme-toggle presence-reception-open"
+              type="button"
+              :disabled="store.gasBusy || store.phase === 'checking'"
+              @click="openReceptionAndPreview()"
+            >
+              受付を開く
+            </button>
+          </p>
+        </details>
       </template>
       <p v-if="store.reception.message" class="error">
         {{ store.reception.message }}
@@ -143,10 +143,7 @@ onBeforeUnmount(() => {
         </small>
       </p>
     </div>
-    <p v-if="requestBlockedReason" class="meta presence-request-reason">
-      {{ requestBlockedReason }}
-    </p>
-    <p>
+    <p v-if="store.reception.active || store.locationText">
       <button
         class="theme-toggle presence-request"
         type="button"
@@ -157,7 +154,7 @@ onBeforeUnmount(() => {
         {{ store.buttonLabel }}
       </button>
     </p>
-    <p v-if="!store.locationText" id="presence-mail-note" class="meta">
+    <p id="presence-mail-note" v-if="!store.locationText || !store.reception.active" class="meta">
       <small>起動メールを1通送ります。<template v-if="store.requestPreview"> 宛先：{{ store.requestPreview.to }}</template></small>
     </p>
     <details v-if="store.reception.active && previewText && !store.locationText">

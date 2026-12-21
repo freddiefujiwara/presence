@@ -549,7 +549,7 @@ export const usePresenceStore = defineStore("presence", {
      * no location, asks for no draft, and sends no mail; the next
      * explicit request does that.
      */
-    async openReception() {
+    async openReception(durationMinutes = this.reception.durationMinutes, action = "presence_reception_open") {
       if (this.reception.busy || this.preparing) {
         return;
       }
@@ -558,9 +558,9 @@ export const usePresenceStore = defineStore("presence", {
         let json;
         try {
           json = await postActionJson({
-            action: "presence_reception_open",
+            action,
             ...this.authPayload(),
-            durationMinutes: this.reception.durationMinutes,
+            durationMinutes,
           });
         } catch {
           json = { code: "unavailable" };
@@ -574,6 +574,7 @@ export const usePresenceStore = defineStore("presence", {
         } else {
           this.alignClosedStatus(code);
         }
+        return code;
       } finally {
         this.reception.busy = false;
       }
@@ -628,20 +629,20 @@ export const usePresenceStore = defineStore("presence", {
      * asking for a draft. With showDraft the returned mail draft is
      * kept for the review dialog.
      */
-    async prepare(showDraft) {
+    async prepare(showDraft, receptionCode) {
       if (this.preparing) {
         return;
       }
       this.preparing = true;
       this.requestPreview = null;
       try {
-        await this.prepareOnce(showDraft);
+        await this.prepareOnce(showDraft, receptionCode);
       } finally {
         this.preparing = false;
       }
     },
-    async prepareOnce(showDraft) {
-      const receptionCode = await this.refreshReception();
+    async prepareOnce(showDraft, receptionCode) {
+      receptionCode ??= await this.refreshReception();
       if (receptionCode === "auth") {
         return;
       }
@@ -678,6 +679,18 @@ export const usePresenceStore = defineStore("presence", {
       const preview = { from: json.from, to: json.to, subject: json.subject, body: json.body };
       this.requestPreview = preview;
       if (showDraft) this.draft = preview;
+    },
+    /** One press with a duration also authorizes one wake email.
+     * The server preserves any reception opened meanwhile by another client.
+     * Never fall back to a replacing open or send after an uncertain response.
+     */
+    async requestLocationWithReception(durationMinutes) {
+      if (this.gasBusy || this.draft || this.reception.active) return;
+      this.clearLocation();
+      const code = await this.openReception(durationMinutes, "presence_reception_ensure");
+      if (code !== "open") return;
+      await this.prepare(false, code);
+      await this.requestLocationOnce();
     },
     // This action is only called by an explicit UI press on the displayed
     // draft. WebMCP continues to use its separate draft/confirmation path.
