@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useUiStore } from "@/stores/ui";
 import { usePresenceStore } from "@/stores/presence";
+import EventsList from "@/components/EventsList.vue";
 import PresenceCard from "@/components/PresenceCard.vue";
 import ShareSessionCard from "@/components/ShareSessionCard.vue";
 import { buildReloadUrl, detectNewVersion } from "@/domain/versionCheck";
@@ -10,6 +11,9 @@ const uiStore = useUiStore();
 uiStore.applyToDocument();
 
 const presenceStore = usePresenceStore();
+const appBase = import.meta.env.BASE_URL;
+const listUrl = `${appBase}list`;
+const isEventsList = window.location.pathname.replace(/\/$/, "") === listUrl;
 
 const googleReady = ref(false);
 const googleScriptError = ref(false);
@@ -22,7 +26,7 @@ async function handleGoogleCredential(response) {
   const credential = response?.credential;
   if (!credential) return;
   const ok = await presenceStore.exchangeSession(credential);
-  if (ok) {
+  if (ok && !isEventsList) {
     presenceStore.prepare(false);
   }
 }
@@ -89,8 +93,8 @@ onMounted(() => {
       maybeCheckForNewVersion();
     }
   });
-  presenceStore.init();
-  if (presenceStore.isAuthenticated && !presenceStore.endpointError) {
+  presenceStore.init({ ownerOnly: isEventsList });
+  if (!isEventsList && presenceStore.isAuthenticated && !presenceStore.endpointError) {
     presenceStore.prepare(false);
   }
   loadGoogleScript();
@@ -140,6 +144,7 @@ watch(
       </div>
     </header>
     <main>
+      <a v-if="isEventsList" class="page-link" :href="appBase">受付に戻る</a>
       <p v-if="presenceStore.endpointError" class="error">
         {{ presenceStore.endpointError }}
       </p>
@@ -174,18 +179,26 @@ watch(
           VITE_GOOGLE_CLIENT_ID が未設定です。
         </p>
       </section>
-      <template v-else>
+      <EventsList v-else-if="isEventsList && presenceStore.authMode === 'owner' && !presenceStore.endpointError" />
+      <template v-else-if="!isEventsList">
         <p v-if="presenceStore.authMode === 'share'" class="meta">
           一時アクセスリンクで表示中です。
         </p>
         <PresenceCard />
         <ShareSessionCard v-if="presenceStore.authMode === 'owner'" />
+        <a v-if="presenceStore.authMode === 'owner'" class="page-link" :href="listUrl">イベント履歴</a>
       </template>
     </main>
   </div>
 </template>
 
 <style scoped>
+.page-link {
+  display: inline-block;
+  margin-bottom: 12px;
+  color: var(--link);
+}
+
 .update-bar {
   display: flex;
   align-items: center;
