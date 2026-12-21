@@ -1486,10 +1486,12 @@ describe("presence store", () => {
       store.draft = { ...DRAFT };
       store.phase = "sending";
       await store.sendDraft();
+      await store.requestDraft();
       store.cancelDraft();
       expect(store.draft).not.toBeNull();
       store.phase = "waiting";
       await store.sendDraft();
+      await store.requestDraft();
       store.cancelDraft();
       expect(store.draft).not.toBeNull();
       expect(fetchMock).not.toHaveBeenCalled();
