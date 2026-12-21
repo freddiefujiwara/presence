@@ -46,6 +46,7 @@ describe("App", () => {
     expect(wrapper.text()).toContain("Googleログインが必要です");
     expect(wrapper.text()).toContain("VITE_GOOGLE_CLIENT_ID が未設定です。");
     expect(wrapper.find('[title="サインアウト"]').exists()).toBe(false);
+    expect(wrapper.find("header nav").exists()).toBe(false);
   });
 
   it("toggles the theme from the header", async () => {
@@ -68,7 +69,11 @@ describe("App", () => {
     );
     expect(wrapper.text()).toContain("受付を開く");
     expect(wrapper.text()).toContain("マジックリンク");
-    expect(wrapper.get("a.page-link").attributes("href")).toBe("/presence/list");
+    const nav = wrapper.get("header nav");
+    expect(nav.get('[aria-current="page"]').text()).toBe("受付");
+    expect(nav.get('[aria-current="page"]').attributes("href")).toBe("/presence/");
+    expect(nav.get('a[href="/presence/list"]').text()).toBe("イベント履歴");
+    expect(wrapper.find('main a[href="/presence/list"]').exists()).toBe(false);
     expect(wrapper.find('[title="サインアウト"]').exists()).toBe(true);
   });
 
@@ -79,6 +84,8 @@ describe("App", () => {
     await flushPromises();
     expect(wrapper.text()).toContain("一時アクセスリンクで表示中です。");
     expect(wrapper.text()).not.toContain("マジックリンク");
+    expect(wrapper.find("header nav").exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("イベント履歴");
     expect(wrapper.find('[title="サインアウト"]').exists()).toBe(false);
   });
 
@@ -197,7 +204,11 @@ describe('/presence/list', () => {
     expect(wrapper.get('tbody').text()).toContain('office');
     expect(wrapper.get('tbody').text()).toContain('recorded time');
     expect(wrapper.findAll('tbody tr')[0].findAll('td').map((cell) => cell.text()).slice(-2)).toEqual(['0', '12.34']);
-    expect(wrapper.get('a').attributes('href')).toBe('/presence/');
+    const nav = wrapper.get('header nav');
+    expect(nav.get('a[href="/presence/"]').text()).toBe('受付');
+    expect(nav.get('[aria-current="page"]').text()).toBe('イベント履歴');
+    expect(nav.get('[aria-current="page"]').attributes('href')).toBe('/presence/list');
+    expect(wrapper.text()).not.toContain('受付に戻る');
     expect(wrapper.text()).not.toContain('受付を開く');
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, options] = fetchMock.mock.calls[0];
@@ -214,6 +225,9 @@ describe('/presence/list', () => {
     const wrapper = mount(App);
     await flushPromises();
     expect(wrapper.text()).toContain('Googleログインが必要です');
+    expect(wrapper.find('header nav').exists()).toBe(false);
+    expect(wrapper.get('main a.page-link').text()).toBe('受付に戻る');
+    expect(wrapper.get('main a.page-link').attributes('href')).toBe('/presence/');
     expect(fetchMock).not.toHaveBeenCalled();
     expect(location.hash).toBe('');
     expect(sessionStorage.getItem(SHARE_TOKEN_STORAGE_KEY)).toBe('existing-share');
