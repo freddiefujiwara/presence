@@ -34,7 +34,7 @@ test("presence history remains behind the login gate without a session", async (
 
 // Intercept all cross-origin requests. No real link, Google sign-in,
 // location, reception action or production API is used for this check.
-test("an existing magic-link session opens the same history and link management", async ({ page, baseURL }) => {
+test("a valid magic link can use history without link management controls", async ({ page, baseURL }) => {
   const appOrigin = new URL(baseURL).origin;
   const apiCalls = [];
   await page.route("**/*", async (route) => {
@@ -52,7 +52,8 @@ test("an existing magic-link session opens the same history and link management"
   await page.goto("/presence/staging/#share=synthetic-share");
   const history = page.getByRole("navigation").getByRole("link", { name: "イベント履歴" });
   await expect(history).toBeVisible();
-  await expect(page.getByRole("heading", { name: "マジックリンク" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "マジックリンク" })).toHaveCount(0);
+  await expect(page.getByTitle("サインアウト")).toHaveCount(0);
   await expect(page).toHaveURL(/\/presence\/staging\/$/);
   await history.click();
   await expect(page.getByRole("table")).toContainText("synthetic");

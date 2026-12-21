@@ -266,43 +266,15 @@ describe("presence store", () => {
   });
 
   describe("issueShare / revokeShare", () => {
-    it("rotates the cached link over POST without putting a credential in the URL", async () => {
-      const fetchMock = mockFetch(jsonResponse({ share_token: "replacement", expires_at: FUTURE }));
+    it("does not send link-management requests from a magic link", async () => {
+      const fetchMock = mockFetch();
       sessionStorage.setItem(SHARE_TOKEN_STORAGE_KEY, "dummy-share");
       const store = usePresenceStore();
       store.init();
-      await store.issueShare();
+      await expect(store.issueShare()).rejects.toThrow("Googleログインが必要です");
+      await expect(store.revokeShare()).rejects.toThrow("Googleログインが必要です");
       expect(store.authMode).toBe("share");
-      expect(sessionStorage.getItem(SHARE_TOKEN_STORAGE_KEY)).toBe("replacement");
-      expect(new URL(fetchMock.mock.calls[0][0]).search).toBe("");
-      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({action: "issue_share", share_token: "dummy-share"});
-    });
-
-    it("explicitly revokes a magic link over POST and clears only this tab's sign-in", async () => {
-      const fetchMock = mockFetch(jsonResponse({ revoked: true }));
-      sessionStorage.setItem(SHARE_TOKEN_STORAGE_KEY, "dummy-share");
-      const store = usePresenceStore();
-      store.init();
-      await store.revokeShare();
-      expect(store.authMode).toBe("none");
-      expect(sessionStorage.getItem(SHARE_TOKEN_STORAGE_KEY)).toBeNull();
-      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({action: "revoke_share", share_token: "dummy-share"});
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-    });
-
-    it("ignores a delayed share rotation or revocation after local sign-out", async () => {
-      for (const action of ["issueShare", "revokeShare"]) {
-        const store = usePresenceStore();
-        sessionStorage.setItem(SHARE_TOKEN_STORAGE_KEY, "dummy-share");
-        store.init();
-        let deliver;
-        vi.stubGlobal("fetch", vi.fn(() => new Promise(resolve => { deliver = resolve; })));
-        const pending = store[action]();
-        await store.logout();
-        deliver(jsonResponse({ share_token: "replacement", revoked: true }));
-        await expect(pending).rejects.toThrow("有効期限が切れました");
-        expect(sessionStorage.getItem(SHARE_TOKEN_STORAGE_KEY)).toBeNull();
-      }
+      expect(fetchMock).not.toHaveBeenCalled();
     });
 
     it("issues a one-month magic link", async () => {

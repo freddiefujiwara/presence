@@ -97,7 +97,7 @@ async function postActionJson(payload, { cache } = {}) {
 export const usePresenceStore = defineStore("presence", {
   state: () => ({
     // "none" (login gate), "owner" (Google session) or "share"
-    // (magic link). Both use the same Presence features.
+    // (magic link). Link management and sign-out are Google-only.
     authMode: "none",
     shareExpired: false,
     historyPlacesAccess: "",
@@ -380,25 +380,15 @@ export const usePresenceStore = defineStore("presence", {
         }
       }
     },
-    /** Issue or rotate a magic link under the current authorization. */
+    /** Link management always requires a Google owner session. */
     async issueShare() {
-      const mode = this.authMode;
-      const auth = this.authPayload();
-      const json = mode === "share"
-        ? await postActionJson({ action: "issue_share", ...auth }, { cache: "no-store" })
-        : await fetchActionJson("issue_share", auth);
-      if (mode === "share" &&
-          (this.authMode !== mode || this.authPayload().share_token !== auth.share_token)) {
-        throw new Error(SESSION_EXPIRED_MESSAGE);
-      }
+      if (this.authMode !== "owner") throw new Error("Googleログインが必要です");
+      const json = await fetchActionJson("issue_share", this.authPayload());
       if (this.handleAuthFailure(json)) {
         throw new Error(SESSION_EXPIRED_MESSAGE);
       }
       if (!json.share_token) {
         throw new Error("発行に失敗しました");
-      }
-      if (mode === "share") {
-        globalThis.sessionStorage?.setItem(SHARE_TOKEN_STORAGE_KEY, json.share_token);
       }
       this.issuedShare = {
         token: json.share_token,
@@ -406,17 +396,9 @@ export const usePresenceStore = defineStore("presence", {
       };
       return this.issuedShare;
     },
-    /** Revoke the active magic link at once. */
     async revokeShare() {
-      const mode = this.authMode;
-      const auth = this.authPayload();
-      const json = mode === "share"
-        ? await postActionJson({ action: "revoke_share", ...auth }, { cache: "no-store" })
-        : await fetchActionJson("revoke_share", auth);
-      if (mode === "share" &&
-          (this.authMode !== mode || this.authPayload().share_token !== auth.share_token)) {
-        throw new Error(SESSION_EXPIRED_MESSAGE);
-      }
+      if (this.authMode !== "owner") throw new Error("Googleログインが必要です");
+      const json = await fetchActionJson("revoke_share", this.authPayload());
       if (this.handleAuthFailure(json)) {
         throw new Error(SESSION_EXPIRED_MESSAGE);
       }
@@ -424,9 +406,6 @@ export const usePresenceStore = defineStore("presence", {
         throw new Error("無効化に失敗しました");
       }
       this.issuedShare = null;
-      if (mode === "share") {
-        await this.logout();
-      }
     },
     resetPresence() {
       this.resetReception();
