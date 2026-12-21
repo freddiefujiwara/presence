@@ -19,7 +19,7 @@
   発行・無効化できます。URLの `#share=...` は sessionStorage に保存され、
   アドレスバーからは消えます。期限切れ・無効なリンクでは
   「リンクの有効期限が切れています」画面になります。
-  有効なマジックリンクでも同じ機能が使えます。再発行では元の有効期限は延びません。リンクを無効化するには、発行カードの「今すぐ無効化する」を使います。
+  有効なマジックリンクでも通常のPresence機能が使えます。発行・再発行・無効化・サインアウトはGoogleログイン時のみです。
 - 受付：この画面で15分（既定）／2時間（外出時）を選んで受付を開きます。
   開いている間は残り時間を表示し、「今すぐ停止」で即時に閉じられます。
   受付を開くだけでは位置取得もメール送信もしません。
@@ -81,7 +81,6 @@ GitHub Pages（`gh-pages` ブランチ）へデプロイします。
 - `GET ?action=issue_share&session_token=...`
   → `{share_token, expires_at, ttl_seconds}`（owner session のみ）
 - `GET ?action=revoke_share&session_token=...` → `{revoked:true}`
-- マジックリンクからは、上記の発行・無効化アクションと `share_token` を POST 本文で渡します。
 - `GET ?action=revoke_session&session_token=...` → `{revoked:true}`
 - `POST {action:"presence_reception_status", session_token|share_token}`
   → 開：`{code:"open",active:true,expiresAt,remainingSec}`／

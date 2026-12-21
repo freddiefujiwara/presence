@@ -107,7 +107,7 @@ onUnmounted(() => {
   <section class="table-wrap" style="margin-top: 16px" :aria-busy="busy">
     <h2 class="section-title">マジックリンク</h2>
     <p class="meta">
-      ログイン不要で1か月間有効なURLです。リンクを持っている人は、位置取得の依頼、非公開の地点名の閲覧・登録、リンクの再発行・無効化など、ログイン時と同じPresenceの操作ができます。新しいURLを発行すると前のURLは無効になります。マジックリンクからの再発行では、元の有効期限は延びません。この画面を閉じると発行したURLは再表示できません。
+      リンクは1か月間有効です。リンクを持っている人は、位置取得の依頼や、履歴・登録された地点名の閲覧と地点登録ができます。発行・再発行・無効化はGoogleログイン時のみ可能です。新しいURLを発行すると前のURLは無効になり、この画面を閉じると発行したURLは再表示できません。
     </p>
     <p v-if="busy" class="meta busy-note" role="status">
       <span class="spinner" aria-hidden="true" />サーバーと通信しています…
@@ -153,11 +153,8 @@ onUnmounted(() => {
     <p v-else>
       <button class="theme-toggle" type="button" :disabled="busy" @click="issue">
         <span v-if="busyAction === 'issue'" class="spinner" aria-hidden="true" />{{
-          busyAction === "issue" ? "発行中…" : store.authMode === "share" ? "新しいURLを発行し直す" : "1か月間有効なURLを発行"
+          busyAction === "issue" ? "発行中…" : "1か月間有効なURLを発行"
         }}
-      </button>
-      <button v-if="store.authMode === 'share'" class="theme-toggle" type="button" :disabled="busy" @click="revoke">
-        {{ busyAction === "revoke" ? "無効化中…" : "今すぐ無効化する" }}
       </button>
     </p>
   </section>
