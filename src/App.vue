@@ -135,14 +135,15 @@ watch(
             ◐
           </button>
           <button
-            v-if="presenceStore.isAuthenticated"
-            class="logout-button"
+            v-if="presenceStore.authMode === 'owner'"
+            class="icon-button"
             type="button"
-            title="ログアウト"
+            title="サインアウト"
+            aria-label="サインアウト"
             :disabled="presenceStore.gasBusy"
             @click="presenceStore.logout()"
           >
-            ログアウト
+            ⎋
           </button>
         </div>
       </div>
