@@ -316,16 +316,29 @@ describe('/presence/list', () => {
     wrapper.unmount();
   });
 
-  it('never offers the explicit reverse lookup on a shared history link', async () => {
+  it('looks up only an already-visible iPhone coordinate in magic-link history', async () => {
     window.history.replaceState(null, '', '/presence/list/#share=dummy-share');
-    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ placesAccess: 'allowed', events: [
-      { place: 'iphone', timestamp: '2026-01-01T01:00:00Z', latitude: 35.681432, longitude: 139.767123 },
-    ] }) }));
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ events: [
+        { place: 'iphone', timestamp: '2026-01-01T01:00:00Z', latitude: 35.681432, longitude: 139.767123 },
+        { place: 'iphone', timestamp: '2026-01-01T02:00:00Z' },
+      ] }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ results: { muniCd: '13101', lv01Nm: '丸の内一丁目' } }) })
+      .mockResolvedValueOnce({ ok: true, text: async () => `GSI.MUNI_ARRAY["13101"] = '13,東京都,13101,千代田区';` });
     vi.stubGlobal('fetch', fetchMock);
     const wrapper = mount(App);
     await flushPromises();
-    expect(wrapper.get('tbody').text()).not.toContain('地名を表示');
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(wrapper.find('form').exists()).toBe(false);
+    const buttons = wrapper.findAll('tbody button');
+    expect(buttons.map(button => button.text())).toEqual(['地名を表示']);
+    await buttons[0].trigger('click');
+    await flushPromises();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(new URL(fetchMock.mock.calls[1][0]).searchParams.toString()).toBe('lat=35.681&lon=139.767');
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ credentials: 'omit', referrerPolicy: 'no-referrer' });
+    expect(wrapper.get('tbody').text()).toContain('丸の内一丁目');
+    expect(wrapper.text()).not.toContain('この地点を使う');
     wrapper.unmount();
   });
 
