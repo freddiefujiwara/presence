@@ -45,7 +45,7 @@ describe("App", () => {
     expect(wrapper.get("h1").text()).toBe("Presence");
     expect(wrapper.text()).toContain("Googleログインが必要です");
     expect(wrapper.text()).toContain("VITE_GOOGLE_CLIENT_ID が未設定です。");
-    expect(wrapper.find('[title="サインアウト"]').exists()).toBe(false);
+    expect(wrapper.find('[title="ログアウト"]').exists()).toBe(false);
     expect(wrapper.find("header nav").exists()).toBe(false);
   });
 
@@ -74,7 +74,7 @@ describe("App", () => {
     expect(nav.get('[aria-current="page"]').attributes("href")).toBe("/presence/");
     expect(nav.get('a[href="/presence/list"]').text()).toBe("イベント履歴");
     expect(wrapper.find('main a[href="/presence/list"]').exists()).toBe(false);
-    expect(wrapper.find('[title="サインアウト"]').exists()).toBe(true);
+    expect(wrapper.find('[title="ログアウト"]').exists()).toBe(true);
   });
 
   it("hides the issuing card in share mode", async () => {
@@ -85,7 +85,21 @@ describe("App", () => {
     expect(wrapper.text()).toContain("一時アクセスリンクで表示中です。");
     expect(wrapper.text()).not.toContain("マジックリンク");
     expect(wrapper.get('header nav a[href="/presence/list"]').text()).toBe("イベント履歴");
-    expect(wrapper.find('[title="サインアウト"]').exists()).toBe(false);
+    expect(wrapper.get('[title="ログアウト"]').text()).toBe("ログアウト");
+  });
+
+  it("signs out of a share-link session from the header", async () => {
+    mockDraftFetch();
+    sessionStorage.setItem(SHARE_TOKEN_STORAGE_KEY, "dummy-share");
+    const wrapper = mount(App);
+    await flushPromises();
+    const logout = wrapper.get('[title="ログアウト"]');
+    expect(logout.text()).toBe("ログアウト");
+    await logout.trigger("click");
+    await flushPromises();
+    expect(sessionStorage.getItem(SHARE_TOKEN_STORAGE_KEY)).toBeNull();
+    expect(usePresenceStore().authMode).toBe("none");
+    expect(wrapper.text()).toContain("Googleログインが必要です");
   });
 
   it("shows the expired-link screen for a refused share token", async () => {
@@ -109,7 +123,7 @@ describe("App", () => {
     localStorage.setItem(SESSION_EXPIRES_STORAGE_KEY, FUTURE);
     const wrapper = mount(App);
     await flushPromises();
-    await wrapper.get('[title="サインアウト"]').trigger("click");
+    await wrapper.get('[title="ログアウト"]').trigger("click");
     await flushPromises();
     expect(usePresenceStore().authMode).toBe("none");
     expect(wrapper.text()).toContain("Googleログインが必要です");
@@ -124,7 +138,7 @@ describe("App", () => {
     store.phase = "waiting";
     await wrapper.vm.$nextTick();
     expect(
-      wrapper.get('[title="サインアウト"]').attributes("disabled"),
+      wrapper.get('[title="ログアウト"]').attributes("disabled"),
     ).toBeDefined();
     store.phase = "ready";
     store.authMode = "none";
@@ -309,7 +323,7 @@ describe('/presence/list', () => {
     expect(wrapper.text()).not.toContain('受付を開く');
     expect(wrapper.text()).not.toContain('マジックリンク');
     expect(wrapper.find('form').exists()).toBe(false);
-    expect(wrapper.find('[title="サインアウト"]').exists()).toBe(false);
+    expect(wrapper.get('[title="ログアウト"]').text()).toBe('ログアウト');
     expect(location.hash).toBe('');
     expect(sessionStorage.getItem(SHARE_TOKEN_STORAGE_KEY)).toBe('dummy-share');
     expect(fetchMock).toHaveBeenCalledTimes(1);
