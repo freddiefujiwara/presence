@@ -1534,6 +1534,8 @@ describe("presence store", () => {
       store.reception.busy = false;
       store.phase = "waiting";
       expect(store.gasBusy).toBe(true);
+      store.phase = "sending";
+      expect(store.gasBusy).toBe(true);
     });
   });
 

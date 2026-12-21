@@ -104,6 +104,13 @@ describe("versionCheck", () => {
     ).resolves.toBe(false);
   });
 
+  it("defaults to the real document and location", async () => {
+    expect(currentEntryScriptName()).toBeNull();
+    expect(appRootUrl()).toBeNull();
+    await expect(detectNewVersion()).resolves.toBe(false);
+    expect(buildReloadUrl()).toContain("?v=");
+  });
+
   it("builds a cache-busting reload URL keeping the hash", () => {
     expect(
       buildReloadUrl({ pathname: "/presence/", hash: "#share=dummy" }, 123),
