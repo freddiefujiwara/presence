@@ -106,4 +106,54 @@ describe("App", () => {
     expect(usePresenceStore().authMode).toBe("none");
     expect(wrapper.text()).toContain("Googleログインが必要です");
   });
+  it("disables sign-out while GAS is busy and shows login progress", async () => {
+    mockDraftFetch();
+    localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, "dummy-session");
+    localStorage.setItem(SESSION_EXPIRES_STORAGE_KEY, FUTURE);
+    const store = usePresenceStore();
+    const wrapper = mount(App);
+    await flushPromises();
+    store.phase = "waiting";
+    await wrapper.vm.$nextTick();
+    expect(
+      wrapper.get('[title="サインアウト"]').attributes("disabled"),
+    ).toBeDefined();
+    store.phase = "ready";
+    store.authMode = "none";
+    store.exchanging = true;
+    await wrapper.vm.$nextTick();
+    expect(wrapper.text()).toContain("ログインを確認しています…");
+    expect(wrapper.get(".google-login-button").classes()).toContain(
+      "google-login-busy",
+    );
+  });
+
+  it("shows the update banner when a new version is deployed", async () => {
+    const script = document.createElement("script");
+    script.src = "https://example.com/presence/assets/index-aaa.js";
+    document.head.appendChild(script);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url) => {
+        if (String(url).includes("example.com")) {
+          return {
+            ok: true,
+            text: async () =>
+              '<script src="/presence/assets/index-bbb.js"></script>',
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ code: "closed", active: false, remainingSec: 0 }),
+        };
+      }),
+    );
+    const wrapper = mount(App);
+    await flushPromises();
+    expect(wrapper.text()).toContain("新しい版があります");
+    expect(wrapper.get(".update-bar-button").text()).toBe("更新");
+    script.remove();
+  });
+
 });

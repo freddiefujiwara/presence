@@ -90,4 +90,14 @@ describe("ShareSessionCard", () => {
     await flushPromises();
     expect(wrapper.text()).toContain("発行に失敗しました");
   });
+  it("disables issuing while another GAS call is in flight", () => {
+    const store = usePresenceStore();
+    store.phase = "waiting";
+    const wrapper = mount(ShareSessionCard);
+    const issue = wrapper
+      .findAll("button")
+      .find((b) => b.text().includes("1か月間有効なURLを発行"));
+    expect(issue.attributes("disabled")).toBeDefined();
+  });
+
 });

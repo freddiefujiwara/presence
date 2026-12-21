@@ -75,7 +75,7 @@ onBeforeUnmount(() => {
           <button
             class="theme-toggle presence-reception-close"
             type="button"
-            :disabled="store.reception.busy"
+            :disabled="store.gasBusy"
             @click="store.closeReception()"
           >
             今すぐ停止
@@ -90,6 +90,7 @@ onBeforeUnmount(() => {
               type="radio"
               name="presence-reception-duration"
               :value="15"
+              :disabled="store.gasBusy"
             />
             15分
           </label>
@@ -99,6 +100,7 @@ onBeforeUnmount(() => {
               type="radio"
               name="presence-reception-duration"
               :value="120"
+              :disabled="store.gasBusy"
             />
             2時間（外出時）
           </label>
@@ -107,7 +109,7 @@ onBeforeUnmount(() => {
           <button
             class="theme-toggle presence-reception-open"
             type="button"
-            :disabled="store.reception.busy || store.phase === 'checking'"
+            :disabled="store.gasBusy || store.phase === 'checking'"
             @click="store.openReception()"
           >
             受付を開く
@@ -147,10 +149,20 @@ onBeforeUnmount(() => {
       <h2 class="section-title">メールの下書き</h2>
       <pre class="presence-draft">{{ draftText }}</pre>
       <p class="presence-dialog-actions">
-        <button class="theme-toggle" type="button" @click="store.sendDraft()">
+        <button
+          class="theme-toggle"
+          type="button"
+          :disabled="store.gasBusy"
+          @click="store.sendDraft()"
+        >
           この内容で1通送信
         </button>
-        <button class="theme-toggle" type="button" @click="store.cancelDraft()">
+        <button
+          class="theme-toggle"
+          type="button"
+          :disabled="store.gasBusy"
+          @click="store.cancelDraft()"
+        >
           キャンセル
         </button>
       </p>
@@ -228,6 +240,11 @@ onBeforeUnmount(() => {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font: inherit;
+}
+
+.presence-dialog-actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .presence-dialog-actions {

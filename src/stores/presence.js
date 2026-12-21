@@ -115,6 +115,12 @@ export const usePresenceStore = defineStore("presence", {
     receptionTimer: null,
     // Explicit location request state.
     phase: "checking",
+    // True while prepare() is talking to GAS (reception status or
+    // the draft fetch). Buttons stay disabled for the whole call,
+    // including the moment right after the request button is tapped.
+    preparing: false,
+    // True while the Google credential is being exchanged.
+    exchanging: false,
     code: "",
     statusText: "準備を確認中です",
     detailText: DEFAULT_DETAIL,
@@ -133,9 +139,21 @@ export const usePresenceStore = defineStore("presence", {
       state.locationText ? "表示を消す" : "取得を依頼",
     receptionRemainingText: (state) =>
       formatReceptionRemaining(state.reception.remainingSec),
+    // Any GAS call in flight: every action button on the page is
+    // disabled until it settles, so nothing can be double-tapped
+    // or raced against a request that is already running.
+    gasBusy: (state) =>
+      state.preparing ||
+      state.exchanging ||
+      state.reception.busy ||
+      state.phase === "sending" ||
+      state.phase === "waiting",
     buttonDisabled: (state) => {
       if (state.locationText) {
         return false;
+      }
+      if (state.preparing || state.reception.busy) {
+        return true;
       }
       // Closed reception disables the request button; the reason and
       // the open control stay visible next to it, so a tap can never
@@ -239,6 +257,17 @@ export const usePresenceStore = defineStore("presence", {
      * save it (with its expiry) in localStorage.
      */
     async exchangeSession(credential) {
+      if (this.exchanging) {
+        return false;
+      }
+      this.exchanging = true;
+      try {
+        return await this.exchangeSessionOnce(credential);
+      } finally {
+        this.exchanging = false;
+      }
+    },
+    async exchangeSessionOnce(credential) {
       if (ENDPOINT_ERROR) {
         this.loginError = ENDPOINT_ERROR;
         return false;
@@ -467,7 +496,7 @@ export const usePresenceStore = defineStore("presence", {
      * explicit request does that.
      */
     async openReception() {
-      if (this.reception.busy) {
+      if (this.reception.busy || this.preparing) {
         return;
       }
       this.reception.busy = true;
@@ -497,7 +526,7 @@ export const usePresenceStore = defineStore("presence", {
     },
     /** Stop reception at once; an unconfirmed stop keeps it open. */
     async closeReception() {
-      if (this.reception.busy || !this.reception.active) {
+      if (this.reception.busy || this.preparing || !this.reception.active) {
         return;
       }
       this.reception.busy = true;
@@ -546,6 +575,17 @@ export const usePresenceStore = defineStore("presence", {
      * kept for the review dialog.
      */
     async prepare(showDraft) {
+      if (this.preparing) {
+        return;
+      }
+      this.preparing = true;
+      try {
+        await this.prepareOnce(showDraft);
+      } finally {
+        this.preparing = false;
+      }
+    },
+    async prepareOnce(showDraft) {
       const receptionCode = await this.refreshReception();
       if (receptionCode === "auth") {
         return;
@@ -596,6 +636,13 @@ export const usePresenceStore = defineStore("presence", {
      * call still does nothing rather than sending anything.
      */
     async requestDraft() {
+      if (
+        this.preparing ||
+        this.phase === "sending" ||
+        this.phase === "waiting"
+      ) {
+        return;
+      }
       if (this.locationText) {
         this.clearLocation();
         await this.prepare(false);
@@ -607,6 +654,9 @@ export const usePresenceStore = defineStore("presence", {
       await this.prepare(true);
     },
     cancelDraft() {
+      if (this.phase === "sending" || this.phase === "waiting") {
+        return;
+      }
       this.draft = null;
     },
     stopPolling() {
@@ -627,7 +677,11 @@ export const usePresenceStore = defineStore("presence", {
      * re-fetched after every terminal result.
      */
     async sendDraft() {
-      if (!this.draft) {
+      if (
+        !this.draft ||
+        this.phase === "sending" ||
+        this.phase === "waiting"
+      ) {
         return;
       }
       if (!this.reception.active) {
