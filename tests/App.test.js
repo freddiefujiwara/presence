@@ -77,15 +77,15 @@ describe("App", () => {
     expect(wrapper.find('[title="サインアウト"]').exists()).toBe(true);
   });
 
-  it("hides the issuing card in share mode", async () => {
+  it("shows link management and sign-out in share mode", async () => {
     mockDraftFetch();
     sessionStorage.setItem(SHARE_TOKEN_STORAGE_KEY, "dummy-share");
     const wrapper = mount(App);
     await flushPromises();
-    expect(wrapper.text()).toContain("一時アクセスリンクで表示中です。");
-    expect(wrapper.text()).not.toContain("マジックリンク");
+    expect(wrapper.text()).toContain("マジックリンク");
+    expect(wrapper.text()).toContain("今すぐ無効化する");
     expect(wrapper.get('header nav a[href="/presence/list"]').text()).toBe("イベント履歴");
-    expect(wrapper.find('[title="サインアウト"]').exists()).toBe(false);
+    expect(wrapper.find('[title="サインアウト"]').exists()).toBe(true);
   });
 
   it("shows the expired-link screen for a refused share token", async () => {
@@ -342,6 +342,41 @@ describe('/presence/list', () => {
     wrapper.unmount();
   });
 
+  it('renders the same private labels, registration form and history tools when a magic link is authorized', async () => {
+    window.history.replaceState(null, '', '/presence/list/#share=dummy-share');
+    const tools = [];
+    Object.defineProperty(document, 'modelContext', { configurable: true, value: {
+      registerTool: tool => tools.push(tool),
+    } });
+    const fetchMock = vi.fn(async (_url, options) => ({ ok: true, json: async () =>
+      JSON.parse(options.body).action === 'presence_owner_register_place' ? { ok: true } : {
+        placesAccess: 'allowed', events: [
+          { place: 'iphone', timestamp: '2026-01-01T01:00:00Z', latitude: 35.681, longitude: 139.767,
+            resolvedPlace: { name: '登録済み地点', source: 'registered' } },
+        ],
+      },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const wrapper = mount(App);
+    try {
+      await flushPromises();
+      expect(wrapper.get('tbody').text()).toContain('登録済み地点');
+      const places = tools.find(tool => tool.name === 'presence_history_places');
+      expect(places.execute().rows[0].place).toBe('登録済み地点');
+      await wrapper.get('tbody button').trigger('click');
+      await wrapper.get('form input').setValue('別の名前');
+      await wrapper.get('form').trigger('submit');
+      await flushPromises();
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+        action: 'presence_owner_register_place', share_token: 'dummy-share', name: '別の名前',
+        latitude: 35.681, longitude: 139.767,
+      });
+    } finally {
+      wrapper.unmount();
+      delete document.modelContext;
+    }
+  });
+
   it('does not show registration for an older owner login until reauthenticated', async () => {
     setOwner();
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ events: [], placesAccess: 'reauthenticate' }) })));
@@ -365,7 +400,7 @@ describe('/presence/list', () => {
     expect(wrapper.text()).not.toContain('受付を開く');
     expect(wrapper.text()).not.toContain('マジックリンク');
     expect(wrapper.find('form').exists()).toBe(false);
-    expect(wrapper.find('[title="サインアウト"]').exists()).toBe(false);
+    expect(wrapper.find('[title="サインアウト"]').exists()).toBe(true);
     expect(location.hash).toBe('');
     expect(sessionStorage.getItem(SHARE_TOKEN_STORAGE_KEY)).toBe('dummy-share');
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -373,7 +408,7 @@ describe('/presence/list', () => {
     expect(new URL(url).search).toBe('');
     expect(options.method).toBe('POST');
     expect(options.cache).toBe('no-store');
-    expect(JSON.parse(options.body)).toEqual({ action: 'presence_owner_events', share_token: 'dummy-share' });
+    expect(JSON.parse(options.body)).toEqual({ action: 'presence_owner_events', share_token: 'dummy-share', resolvePlaces: true });
   });
 
   it('hides history while signed out', async () => {

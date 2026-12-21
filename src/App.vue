@@ -135,7 +135,7 @@ watch(
             ◐
           </button>
           <button
-            v-if="presenceStore.authMode === 'owner'"
+            v-if="presenceStore.isAuthenticated"
             class="icon-button"
             type="button"
             title="サインアウト"
@@ -185,11 +185,8 @@ watch(
       </section>
       <EventsList v-else-if="isEventsList && presenceStore.isAuthenticated && !presenceStore.endpointError" />
       <template v-else-if="!isEventsList">
-        <p v-if="presenceStore.authMode === 'share'" class="meta">
-          一時アクセスリンクで表示中です。
-        </p>
         <PresenceCard />
-        <ShareSessionCard v-if="presenceStore.authMode === 'owner'" />
+        <ShareSessionCard v-if="presenceStore.isAuthenticated" />
       </template>
     </main>
   </div>

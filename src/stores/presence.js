@@ -97,7 +97,7 @@ async function postActionJson(payload, { cache } = {}) {
 export const usePresenceStore = defineStore("presence", {
   state: () => ({
     // "none" (login gate), "owner" (Google session) or "share"
-    // (magic link). Share mode never sees the link-issuing card.
+    // (magic link). Both use the same Presence features.
     authMode: "none",
     shareExpired: false,
     historyPlacesAccess: "",
@@ -258,6 +258,7 @@ export const usePresenceStore = defineStore("presence", {
             ? ACCOUNT_NOT_ALLOWED_MESSAGE
             : SESSION_EXPIRED_MESSAGE;
       }
+      this.historyPlacesAccess = "";
       this.authMode = "none";
       return true;
     },
@@ -326,8 +327,7 @@ export const usePresenceStore = defineStore("presence", {
       const token = this.authPayload()[key];
       if (!token) return null;
       try {
-        const payload = { action: "presence_owner_events", [key]: token };
-        if (mode === "owner") payload.resolvePlaces = true;
+        const payload = { action: "presence_owner_events", [key]: token, resolvePlaces: true };
         const json = await postActionJson(payload, { cache: "no-store" });
         if (this.authMode !== mode || this.authPayload()[key] !== token) return null;
         if (this.handleAuthFailure(json)) return null;
@@ -337,17 +337,19 @@ export const usePresenceStore = defineStore("presence", {
         return null;
       }
     },
-    /** Register privately. A read-only history share cannot write. */
+    /** Register a place with the active authorized Presence session. */
     async registerHistoryPlace(place) {
-      if (ENDPOINT_ERROR || this.authMode !== "owner" || this.historyPlacesAccess !== "allowed") return "unavailable";
-      const { session_token } = this.authPayload();
-      if (!session_token) return "unavailable";
+      const mode = this.authMode;
+      if (ENDPOINT_ERROR || mode === "none" || this.historyPlacesAccess !== "allowed") return "unavailable";
+      const key = mode === "owner" ? "session_token" : "share_token";
+      const token = this.authPayload()[key];
+      if (!token) return "unavailable";
       try {
         const json = await postActionJson({
-          action: "presence_owner_register_place", session_token,
+          action: "presence_owner_register_place", [key]: token,
           name: place.name, latitude: place.latitude, longitude: place.longitude,
         }, { cache: "no-store" });
-        if (this.authMode !== "owner" || this.authPayload().session_token !== session_token ||
+        if (this.authMode !== mode || this.authPayload()[key] !== token ||
             this.handleAuthFailure(json)) return "unavailable";
         return json?.ok === true ? "saved" : json?.code || "unavailable";
       } catch {
@@ -363,6 +365,8 @@ export const usePresenceStore = defineStore("presence", {
       this.draft = null;
       this.issuedShare = null;
       this.clearSession();
+      globalThis.sessionStorage?.removeItem(SHARE_TOKEN_STORAGE_KEY);
+      this.shareExpired = false;
       this.authMode = "none";
       this.loginError = "";
       this.resetPresence();
@@ -376,14 +380,25 @@ export const usePresenceStore = defineStore("presence", {
         }
       }
     },
-    /** Issue a fresh one-month magic link (owner session only). */
+    /** Issue or rotate a magic link under the current authorization. */
     async issueShare() {
-      const json = await fetchActionJson("issue_share", this.authPayload());
+      const mode = this.authMode;
+      const auth = this.authPayload();
+      const json = mode === "share"
+        ? await postActionJson({ action: "issue_share", ...auth }, { cache: "no-store" })
+        : await fetchActionJson("issue_share", auth);
+      if (mode === "share" &&
+          (this.authMode !== mode || this.authPayload().share_token !== auth.share_token)) {
+        throw new Error(SESSION_EXPIRED_MESSAGE);
+      }
       if (this.handleAuthFailure(json)) {
         throw new Error(SESSION_EXPIRED_MESSAGE);
       }
       if (!json.share_token) {
         throw new Error("発行に失敗しました");
+      }
+      if (mode === "share") {
+        globalThis.sessionStorage?.setItem(SHARE_TOKEN_STORAGE_KEY, json.share_token);
       }
       this.issuedShare = {
         token: json.share_token,
@@ -391,9 +406,17 @@ export const usePresenceStore = defineStore("presence", {
       };
       return this.issuedShare;
     },
-    /** Revoke the magic link at once (owner session only). */
+    /** Revoke the active magic link at once. */
     async revokeShare() {
-      const json = await fetchActionJson("revoke_share", this.authPayload());
+      const mode = this.authMode;
+      const auth = this.authPayload();
+      const json = mode === "share"
+        ? await postActionJson({ action: "revoke_share", ...auth }, { cache: "no-store" })
+        : await fetchActionJson("revoke_share", auth);
+      if (mode === "share" &&
+          (this.authMode !== mode || this.authPayload().share_token !== auth.share_token)) {
+        throw new Error(SESSION_EXPIRED_MESSAGE);
+      }
       if (this.handleAuthFailure(json)) {
         throw new Error(SESSION_EXPIRED_MESSAGE);
       }
@@ -401,6 +424,9 @@ export const usePresenceStore = defineStore("presence", {
         throw new Error("無効化に失敗しました");
       }
       this.issuedShare = null;
+      if (mode === "share") {
+        await this.logout();
+      }
     },
     resetPresence() {
       this.resetReception();

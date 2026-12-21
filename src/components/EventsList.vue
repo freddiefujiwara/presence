@@ -7,8 +7,8 @@ import { coarseMapPoint, lookupPlace } from "@/domain/resultMap";
 const presence = usePresenceStore();
 const events = ref(null);
 const loading = ref(true);
-const owner = computed(() => presence.authMode === "owner" && presence.historyPlacesAccess === "allowed");
-const canLookUpPlace = computed(() => owner.value || presence.authMode === "share");
+const canManagePlaces = computed(() => presence.isAuthenticated && presence.historyPlacesAccess === "allowed");
+const canLookUpPlace = computed(() => canManagePlaces.value || presence.authMode === "share");
 const name = ref("");
 const latitude = ref("");
 const longitude = ref("");
@@ -76,7 +76,7 @@ function eventAt(row) {
 }
 
 async function preparePlace(event, label = "") {
-  if (!owner.value || saving.value || !mapsUrl(event)) return false;
+  if (!canManagePlaces.value || saving.value || !mapsUrl(event)) return false;
   name.value = label || (event.resolvedPlace?.source === "gsi" ? event.resolvedPlace.name : lookupStates.value.get(event)?.name || "");
   latitude.value = event.latitude;
   longitude.value = event.longitude;
@@ -87,7 +87,7 @@ async function preparePlace(event, label = "") {
 }
 
 async function savePlace() {
-  if (!owner.value || saving.value) return;
+  if (!canManagePlaces.value || saving.value) return;
   if (latitude.value === "" || longitude.value === "") {
     saveStatus.value = "invalid_place";
     return;
@@ -97,7 +97,7 @@ async function savePlace() {
     name: name.value.trim(), latitude: Number(latitude.value), longitude: Number(longitude.value),
   });
   saving.value = false;
-  if (!owner.value) return;
+  if (!canManagePlaces.value) return;
   saveStatus.value = status;
   if (status === "saved") {
     name.value = latitude.value = longitude.value = "";
@@ -109,7 +109,7 @@ const history = {
   list: () => loading.value || events.value === null ? { ok: false, code: "not_loaded" } : {
     ok: true, rows: events.value.slice(0, 50).map((event, index) => ({
       row: index + 1, place: placeName(event),
-      source: event.resolvedPlace?.source || (owner.value && lookupStates.value.get(event)?.name ? "gsi" : null), hasMap: Boolean(mapsUrl(event)),
+      source: event.resolvedPlace?.source || (canManagePlaces.value && lookupStates.value.get(event)?.name ? "gsi" : null), hasMap: Boolean(mapsUrl(event)),
     })),
   },
   async prepare(row, label) {
@@ -127,7 +127,7 @@ const history = {
 
 function syncHistoryTools() {
   historyTools?.abort();
-  historyTools = owner.value && !presence.endpointError ? registerHistoryTools(presence, history) : null;
+  historyTools = canManagePlaces.value && !presence.endpointError ? registerHistoryTools(presence, history) : null;
 }
 let requestEpoch = 0;
 const formatter = new Intl.DateTimeFormat("ja-JP", {
@@ -169,7 +169,7 @@ onMounted(() => {
   load();
 });
 watch(() => presence.authMode, clearLookups, { flush: "sync" });
-watch(owner, (allowed) => {
+watch(canManagePlaces, (allowed) => {
   if (!allowed) clearLookups();
   syncHistoryTools();
 });
@@ -186,9 +186,9 @@ onUnmounted(() => {
     <p v-if="presence.authMode === 'owner' && presence.historyPlacesAccess === 'reauthenticate'" class="meta">
       地点名の表示と登録を使うには、サインアウトしてGoogleで再ログインしてください。
     </p>
-    <form v-if="owner" class="place-form" @submit.prevent="savePlace">
+    <form v-if="canManagePlaces" class="place-form" @submit.prevent="savePlace">
       <h3>よく行く地点を登録</h3>
-      <p class="meta">登録名は非公開です。履歴の「この地点を使う」から座標を入力できます。</p>
+      <p class="meta">登録名は、この履歴にログインした人と有効なマジックリンクを持つ人に表示されます。</p>
       <div class="place-fields">
         <label>地点名 <input ref="nameInput" v-model="name" maxlength="40" required :disabled="saving"></label>
         <label>緯度 <input v-model="latitude" type="number" step="any" min="-90" max="90" required :disabled="saving"></label>
@@ -249,7 +249,7 @@ onUnmounted(() => {
                 <template v-if="mapsUrl(event)">
                   <a :ref="el => el ? mapLinks.set(index + 1, el) : mapLinks.delete(index + 1)"
                     :href="mapsUrl(event)" target="_blank" rel="noopener noreferrer">Google Maps</a>
-                  <button v-if="owner" type="button" class="theme-toggle point-button" :disabled="saving"
+                  <button v-if="canManagePlaces" type="button" class="theme-toggle point-button" :disabled="saving"
                     @click="preparePlace(event)">この地点を使う</button>
                 </template>
                 <span v-else>-</span>
