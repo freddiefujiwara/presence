@@ -120,49 +120,66 @@ for (const authMode of ["Google", "magic link"]) {
   });
 }
 
-test("one press sends one reviewed location mail and disables repeat presses", async ({ page, baseURL }) => {
-  const appOrigin = new URL(baseURL).origin;
-  const starts = [];
-  const open = { code: "open", active: true, expiresAt: "2999-01-01T00:00:00Z" };
-  const draft = { from: "sender@example.invalid", to: "iphone@example.invalid",
-    subject: "Synthetic location request", body: "Synthetic one-shot test." };
-  let releaseStart;
-  const gate = new Promise(resolve => { releaseStart = resolve; });
-  await page.route("**/*", async (route) => {
-    const request = route.request();
-    if (new URL(request.url()).origin === appOrigin) return route.continue();
-    if (request.method() !== "POST") return route.abort();
-    const body = request.postDataJSON();
-    let json;
-    switch (body.action) {
-      case "presence_reception_status": json = open; break;
-      case "presence_owner_draft": json = { code: "draft", ...draft }; break;
-      case "presence_owner_start":
-        starts.push(body);
-        await gate;
-        json = { code: "waiting", requestId: "synthetic-id", expiresAt: open.expiresAt };
-        break;
-      case "presence_owner_result":
-        json = { code: "received", latitude: "35.681", longitude: "139.767", capturedAt: "2026-01-01T01:00:00Z" };
-        break;
-      default: return route.abort();
+for (const duration of [null, 15, 120]) {
+  test(`one press requests location once (reception: ${duration ?? "open"})`, async ({ page, baseURL }) => {
+    const appOrigin = new URL(baseURL).origin;
+    const starts = [];
+    const ensures = [];
+    let active = duration === null;
+    const open = { code: "open", active: true, expiresAt: "2999-01-01T00:00:00Z" };
+    const draft = { from: "sender@example.invalid", to: "iphone@example.invalid",
+      subject: "Synthetic location request", body: "Synthetic one-shot test." };
+    let releaseStart;
+    const gate = new Promise(resolve => { releaseStart = resolve; });
+    await page.route("**/*", async (route) => {
+      const request = route.request();
+      if (new URL(request.url()).origin === appOrigin) return route.continue();
+      if (request.method() !== "POST") return route.abort();
+      const body = request.postDataJSON();
+      let json;
+      switch (body.action) {
+        case "presence_reception_status":
+          json = active ? open : { code: "closed", active: false, remainingSec: 0 };
+          break;
+        case "presence_reception_ensure":
+          ensures.push(body);
+          active = true;
+          json = open;
+          break;
+        case "presence_owner_draft": json = { code: "draft", ...draft }; break;
+        case "presence_owner_start":
+          starts.push(body);
+          await gate;
+          json = { code: "waiting", requestId: "synthetic-id", expiresAt: open.expiresAt };
+          break;
+        case "presence_owner_result":
+          json = { code: "received", latitude: "35.681", longitude: "139.767", capturedAt: "2026-01-01T01:00:00Z" };
+          break;
+        default: return route.abort();
+      }
+      return route.fulfill({ json, headers: { "Access-Control-Allow-Origin": appOrigin } });
+    });
+    await page.goto("/presence/staging/#share=synthetic-share");
+    const readyButton = page.getByRole("button", { name: "現在地を取得", exact: true });
+    const button = duration === null ? readyButton : page.getByRole("button", {
+      name: `${duration === 15 ? "15分" : "2時間"}だけ開いて取得`, exact: true,
+    });
+    await expect(button).toBeEnabled();
+    await expect(page.getByText(/起動メールを1通送ります。/)).toBeVisible();
+    expect(starts).toHaveLength(0);
+    try {
+      await button.evaluate(el => { el.click(); el.click(); });
+      await expect.poll(() => starts.length).toBe(1);
+      await expect(readyButton).toBeDisabled();
+      expect(ensures).toEqual(duration === null ? [] : [
+        { action: "presence_reception_ensure", durationMinutes: duration, share_token: "synthetic-share" },
+      ]);
+      await expect(page.getByRole("dialog")).not.toBeVisible();
+      expect(starts[0]).toEqual({ action: "presence_owner_start", share_token: "synthetic-share", approved: draft });
+    } finally {
+      releaseStart();
     }
-    return route.fulfill({ json, headers: { "Access-Control-Allow-Origin": appOrigin } });
+    await expect(page.getByText("概略位置をシートに記録しました")).toBeVisible();
+    expect(starts).toHaveLength(1);
   });
-  await page.goto("/presence/staging/#share=synthetic-share");
-  const button = page.getByRole("button", { name: "現在地を取得", exact: true });
-  await expect(button).toBeEnabled();
-  await expect(page.getByText(/起動メールを1通送ります。.*iphone@example.invalid/)).toBeVisible();
-  expect(starts).toHaveLength(0);
-  try {
-    await button.evaluate(el => { el.click(); el.click(); });
-    await expect.poll(() => starts.length).toBe(1);
-    await expect(button).toBeDisabled();
-    await expect(page.getByRole("dialog")).toHaveCount(0);
-    expect(starts[0]).toEqual({ action: "presence_owner_start", share_token: "synthetic-share", approved: draft });
-  } finally {
-    releaseStart();
-  }
-  await expect(page.getByText("概略位置をシートに記録しました")).toBeVisible();
-  expect(starts).toHaveLength(1);
-});
+}

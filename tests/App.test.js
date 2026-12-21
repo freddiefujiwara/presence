@@ -64,9 +64,8 @@ describe("App", () => {
     const wrapper = mount(App);
     await flushPromises();
     expect(wrapper.text()).toContain("受付を開いてください");
-    expect(wrapper.text()).toContain(
-      "受付が閉じているため、取得を依頼できません。先に受付を開いてください。",
-    );
+    expect(wrapper.text()).toContain("15分だけ開いて取得");
+    expect(wrapper.text()).toContain("2時間だけ開いて取得");
     expect(wrapper.text()).toContain("受付を開く");
     expect(wrapper.text()).toContain("マジックリンク");
     const nav = wrapper.get("header nav");

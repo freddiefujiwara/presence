@@ -38,9 +38,10 @@ describe("PresenceCard", () => {
     expect(wrapper.text()).toContain(
       "受付を開くだけでは位置取得もメール送信もしません。",
     );
-    const button = wrapper.get("button.presence-request");
-    expect(button.text()).toBe("現在地を取得");
-    expect(button.attributes("disabled")).toBeDefined();
+    expect(wrapper.find("button.presence-request").exists()).toBe(false);
+    const buttons = wrapper.findAll("button.presence-one-tap");
+    expect(buttons.map((button) => button.text())).toEqual(["15分だけ開いて取得", "2時間だけ開いて取得"]);
+    for (const button of buttons) expect(button.attributes("disabled")).toBeDefined();
     const open = wrapper.get("button.presence-reception-open");
     expect(open.text()).toBe("受付を開く");
     expect(open.attributes("disabled")).toBeDefined();
@@ -52,17 +53,13 @@ describe("PresenceCard", () => {
     expect(wrapper.text()).toContain("2時間（外出時）");
   });
 
-  it("shows why the request is unavailable while closed, with opening in place", async () => {
+  it("keeps the separate reception-only option", async () => {
     const store = usePresenceStore();
     store.setCode("not_armed");
     const openReception = vi.spyOn(store, "openReception").mockResolvedValue();
     const wrapper = mount(PresenceCard);
     expect(wrapper.text()).toContain("受付を開いてください");
-    expect(wrapper.text()).toContain(
-      "受付が閉じているため、取得を依頼できません。先に受付を開いてください。",
-    );
-    const request = wrapper.get("button.presence-request");
-    expect(request.attributes("disabled")).toBeDefined();
+    expect(wrapper.find("button.presence-request").exists()).toBe(false);
     const open = wrapper.get("button.presence-reception-open");
     expect(open.attributes("disabled")).toBeUndefined();
     // Choosing 2 hours updates the selected duration.
@@ -98,6 +95,62 @@ describe("PresenceCard", () => {
     expect(
       wrapper.get("button.presence-request").attributes("disabled"),
     ).toBeUndefined();
+  });
+
+  it.each([[0, 15], [1, 120]])("opens and requests once without a second press (%s)", async (index, minutes) => {
+    const store = usePresenceStore();
+    store.setCode("not_armed");
+    const open = { code: "open", active: true, expiresAt: "2999-01-01T00:00:00Z" };
+    const fetchMock = vi.fn(async (_url, options) => {
+      const { action } = JSON.parse(options.body);
+      if (action === "presence_owner_start") {
+        return { ok: true, json: async () => ({ code: "send_unknown" }) };
+      }
+      return { ok: true, json: async () => action === "presence_owner_draft"
+        ? { code: "draft", ...DRAFT } : open };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(PresenceCard);
+    const button = wrapper.findAll("button.presence-one-tap")[index];
+    button.element.click();
+    button.element.click();
+    await flushPromises();
+    const calls = fetchMock.mock.calls.map(([, options]) => JSON.parse(options.body));
+    expect(calls.map(({ action }) => action)).toEqual([
+      "presence_reception_ensure", "presence_owner_draft",
+      "presence_owner_start", "presence_reception_status",
+    ]);
+    expect(calls[0].durationMinutes).toBe(minutes);
+    expect(calls[2].approved).toEqual(DRAFT);
+    expect(store.code).toBe("send_unknown");
+    expect(wrapper.find("button.presence-one-tap").exists()).toBe(false);
+  });
+
+  it("does not open or send again when a request is busy, a draft is on screen, or reception is active", async () => {
+    const store = usePresenceStore();
+    const open = vi.spyOn(store, "openReception");
+    store.phase = "waiting";
+    await store.requestLocationWithReception(15);
+    store.phase = "ready";
+    store.draft = DRAFT;
+    await store.requestLocationWithReception(15);
+    store.draft = null;
+    store.reception.active = true;
+    await store.requestLocationWithReception(120);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("does not request a preview or send when opening is unconfirmed", async () => {
+    const store = usePresenceStore();
+    store.setCode("not_armed");
+    const fetchMock = vi.fn().mockRejectedValue(new Error("test network failure"));
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(PresenceCard);
+    await wrapper.findAll("button.presence-one-tap")[0].trigger("click");
+    await flushPromises();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(store.reception.active).toBe(false);
+    expect(store.code).toBe("unavailable");
   });
 
   it("shows the remaining time and stops reception at once", async () => {
@@ -185,7 +238,7 @@ describe("PresenceCard", () => {
     await flushPromises();
     expect(store.locationText).toBe("");
     expect(store.code).toBe("not_armed");
-    expect(wrapper.text()).toContain("受付が閉じているため");
+    expect(wrapper.findAll("button.presence-one-tap")).toHaveLength(2);
   });
 
   it("clears the location on pagehide and unmount", () => {
@@ -220,9 +273,9 @@ describe("PresenceCard", () => {
     expect(
       wrapper.get("button.presence-reception-open").attributes("disabled"),
     ).toBeDefined();
-    expect(
-      wrapper.get("button.presence-request").attributes("disabled"),
-    ).toBeDefined();
+    for (const button of wrapper.findAll("button.presence-one-tap")) {
+      expect(button.attributes("disabled")).toBeDefined();
+    }
   });
 
   it("disables stopping reception and the dialog while waiting", () => {
