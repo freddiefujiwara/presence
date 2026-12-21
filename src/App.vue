@@ -199,24 +199,27 @@ watch(
   color: var(--link);
 }
 
+/* /asset と同じ、画面上部の細い更新通知バー。 */
 .update-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: 12px;
-  padding: 10px 14px;
-  margin-bottom: 12px;
-  border: 1px solid var(--border, #8884);
-  border-radius: 12px;
-  font-size: 14px;
+  padding: 8px 16px;
+  background: var(--surface-elevated);
+  color: var(--link-active);
+  font-weight: 700;
+  font-size: 0.9rem;
 }
 
 .update-bar-button {
-  padding: 6px 16px;
+  border: 1px solid var(--link);
+  background: var(--link);
+  color: var(--surface);
   border-radius: 999px;
-  border: 1px solid currentColor;
-  background: transparent;
-  color: inherit;
+  padding: 4px 16px;
+  font: inherit;
+  font-size: 0.85rem;
   cursor: pointer;
 }
 
