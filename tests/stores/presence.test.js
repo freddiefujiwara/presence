@@ -1437,4 +1437,108 @@ describe("presence store", () => {
     });
   });
 
+  describe("busy disables", () => {
+    it("disables the request button while the draft is being fetched", async () => {
+      const store = signInOwner();
+      let resolveFetch;
+      const fetchMock = vi.fn(
+        () =>
+          new Promise((resolve) => {
+            resolveFetch = resolve;
+          }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      const pending = store.requestDraft();
+      // Right after the tap, before GAS answers, everything is off.
+      expect(store.preparing).toBe(true);
+      expect(store.gasBusy).toBe(true);
+      expect(store.buttonDisabled).toBe(true);
+      // A second tap does not start another fetch.
+      await store.requestDraft();
+      await store.prepare(true);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      resolveFetch(jsonResponse({ ok: true, ...OPEN }));
+      // refreshReception settles, then the draft fetch starts.
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      expect(store.preparing).toBe(true);
+      resolveFetch(jsonResponse({ ok: true, draft: DRAFT }));
+      await pending;
+      expect(store.preparing).toBe(false);
+      expect(store.gasBusy).toBe(false);
+      expect(store.draft).toEqual(DRAFT);
+    });
+
+    it("blocks reception open and close while preparing or waiting", async () => {
+      const store = signInOwner();
+      store.reception = { ...store.reception, active: true, expiresAt: FUTURE };
+      const fetchMock = mockFetch();
+      store.preparing = true;
+      await store.openReception();
+      await store.closeReception();
+      store.preparing = false;
+      store.phase = "waiting";
+      await store.openReception();
+      await store.closeReception();
+      store.phase = "sending";
+      await store.openReception();
+      await store.closeReception();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(store.reception.active).toBe(true);
+    });
+
+    it("blocks a second send or cancel while sending or waiting", async () => {
+      const store = signInOwner();
+      const fetchMock = mockFetch();
+      store.draft = { ...DRAFT };
+      store.phase = "sending";
+      await store.sendDraft();
+      store.cancelDraft();
+      expect(store.draft).not.toBeNull();
+      store.phase = "waiting";
+      await store.sendDraft();
+      store.cancelDraft();
+      expect(store.draft).not.toBeNull();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("exchanges a Google credential only once at a time", async () => {
+      const store = usePresenceStore();
+      let resolveFetch;
+      const fetchMock = vi.fn(
+        () =>
+          new Promise((resolve) => {
+            resolveFetch = resolve;
+          }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      const pending = store.exchangeSession("dummy-credential");
+      expect(store.exchanging).toBe(true);
+      expect(store.gasBusy).toBe(true);
+      await expect(store.exchangeSession("dummy-credential")).resolves.toBe(
+        false,
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      resolveFetch(
+        jsonResponse({
+          ok: true,
+          sessionToken: "dummy-session",
+          expiresAt: FUTURE,
+        }),
+      );
+      await expect(pending).resolves.toBe(true);
+      expect(store.exchanging).toBe(false);
+    });
+
+    it("reports gasBusy for reception and waiting states", () => {
+      const store = signInOwner();
+      expect(store.gasBusy).toBe(false);
+      store.reception.busy = true;
+      expect(store.gasBusy).toBe(true);
+      expect(store.buttonDisabled).toBe(true);
+      store.reception.busy = false;
+      store.phase = "waiting";
+      expect(store.gasBusy).toBe(true);
+    });
+  });
+
 });

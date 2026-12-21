@@ -99,6 +99,7 @@ watch(
             class="icon-button"
             type="button"
             title="サインアウト"
+            :disabled="presenceStore.gasBusy"
             @click="presenceStore.logout()"
           >
             ⎋
@@ -128,7 +129,15 @@ watch(
         <p v-if="googleScriptError" class="error">
           Googleログインスクリプトの読み込みに失敗しました。広告ブロック等を解除して再読み込みしてください。
         </p>
-        <div ref="googleButtonRoot" class="google-login-button"></div>
+        <div
+          ref="googleButtonRoot"
+          class="google-login-button"
+          :class="{ 'google-login-busy': presenceStore.exchanging }"
+          :aria-disabled="presenceStore.exchanging"
+        ></div>
+        <p v-if="presenceStore.exchanging" class="meta" role="status">
+          ログインを確認しています…
+        </p>
         <p v-if="!hasGoogleClientId" class="error">
           VITE_GOOGLE_CLIENT_ID が未設定です。
         </p>
@@ -143,3 +152,15 @@ watch(
     </main>
   </div>
 </template>
+
+<style scoped>
+.google-login-busy {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.icon-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+</style>

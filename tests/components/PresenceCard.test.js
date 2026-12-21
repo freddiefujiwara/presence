@@ -212,4 +212,54 @@ describe("PresenceCard", () => {
     wrapper.unmount();
     expect(store.receptionTimer).toBeNull();
   });
+  it("disables duration choices while reception is opening", () => {
+    const store = usePresenceStore();
+    store.setCode("not_armed");
+    store.reception.busy = true;
+    const wrapper = mount(PresenceCard);
+    for (const radio of wrapper.findAll('input[type="radio"]')) {
+      expect(radio.attributes("disabled")).toBeDefined();
+    }
+    expect(
+      wrapper.get("button.presence-reception-open").attributes("disabled"),
+    ).toBeDefined();
+    expect(
+      wrapper.get("button.presence-request").attributes("disabled"),
+    ).toBeDefined();
+  });
+
+  it("disables stopping reception and the dialog while waiting", () => {
+    const store = usePresenceStore();
+    store.phase = "waiting";
+    store.reception.active = true;
+    store.reception.expiresAt = "2999-01-01T00:00:00.000Z";
+    store.reception.remainingSec = 899;
+    store.draft = { ...DRAFT };
+    const wrapper = mount(PresenceCard);
+    expect(
+      wrapper.get("button.presence-reception-close").attributes("disabled"),
+    ).toBeDefined();
+    const dialogButtons = wrapper.findAll(".presence-dialog-actions button");
+    expect(dialogButtons).toHaveLength(2);
+    for (const button of dialogButtons) {
+      expect(button.attributes("disabled")).toBeDefined();
+    }
+  });
+
+  it("disables the request button while the draft is being prepared", () => {
+    const store = usePresenceStore();
+    store.phase = "ready";
+    store.reception.active = true;
+    store.reception.expiresAt = "2999-01-01T00:00:00.000Z";
+    store.reception.remainingSec = 899;
+    store.preparing = true;
+    const wrapper = mount(PresenceCard);
+    expect(
+      wrapper.get("button.presence-request").attributes("disabled"),
+    ).toBeDefined();
+    expect(
+      wrapper.get("button.presence-reception-close").attributes("disabled"),
+    ).toBeDefined();
+  });
+
 });

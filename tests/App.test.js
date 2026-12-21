@@ -106,4 +106,26 @@ describe("App", () => {
     expect(usePresenceStore().authMode).toBe("none");
     expect(wrapper.text()).toContain("Googleログインが必要です");
   });
+  it("disables sign-out while GAS is busy and shows login progress", async () => {
+    mockDraftFetch();
+    localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, "dummy-session");
+    localStorage.setItem(SESSION_EXPIRES_STORAGE_KEY, FUTURE);
+    const store = usePresenceStore();
+    const wrapper = mount(App);
+    await flushPromises();
+    store.phase = "waiting";
+    await wrapper.vm.$nextTick();
+    expect(
+      wrapper.get('[title="サインアウト"]').attributes("disabled"),
+    ).toBeDefined();
+    store.phase = "ready";
+    store.authMode = "none";
+    store.exchanging = true;
+    await wrapper.vm.$nextTick();
+    expect(wrapper.text()).toContain("ログインを確認しています…");
+    expect(wrapper.get(".google-login-button").classes()).toContain(
+      "google-login-busy",
+    );
+  });
+
 });

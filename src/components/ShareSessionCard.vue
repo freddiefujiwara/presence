@@ -10,7 +10,10 @@ import {
 
 const store = usePresenceStore();
 
-const busy = ref(false);
+const localBusy = ref(false);
+// Disabled while any GAS call is in flight, not only this card's:
+// issuing or revoking mid-request would race the location flow.
+const busy = computed(() => localBusy.value || store.gasBusy);
 const busyAction = ref("");
 const actionError = ref("");
 const copied = ref(false);
@@ -36,7 +39,7 @@ const expiresLabel = computed(() =>
 );
 
 async function issue() {
-  busy.value = true;
+  localBusy.value = true;
   busyAction.value = "issue";
   actionError.value = "";
   copyFailed.value = false;
@@ -46,13 +49,13 @@ async function issue() {
   } catch (error) {
     actionError.value = error?.message ?? "発行に失敗しました";
   } finally {
-    busy.value = false;
+    localBusy.value = false;
     busyAction.value = "";
   }
 }
 
 async function revoke() {
-  busy.value = true;
+  localBusy.value = true;
   busyAction.value = "revoke";
   actionError.value = "";
   copyFailed.value = false;
@@ -61,7 +64,7 @@ async function revoke() {
   } catch (error) {
     actionError.value = error?.message ?? "無効化に失敗しました";
   } finally {
-    busy.value = false;
+    localBusy.value = false;
     busyAction.value = "";
   }
 }
