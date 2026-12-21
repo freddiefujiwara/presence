@@ -128,6 +128,7 @@ export const usePresenceStore = defineStore("presence", {
     locationText: "",
     // Bumped to stop an in-flight polling loop (sign-out, unmount).
     pollingEpoch: 0,
+    sendGeneration: 0,
     locationTimer: null,
   }),
   getters: {
@@ -711,6 +712,7 @@ export const usePresenceStore = defineStore("presence", {
       }
       const approved = this.draft;
       this.draft = null;
+      this.sendGeneration += 1;
       this.phase = "sending";
       this.statusText = "送信中です";
       let json;
