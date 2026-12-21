@@ -121,6 +121,10 @@ watch(
     <header class="header">
       <h1>Presence</h1>
       <div class="header-actions">
+        <nav v-if="presenceStore.authMode === 'owner'" class="nav" aria-label="Presence">
+          <a :href="appBase" :aria-current="!isEventsList ? 'page' : undefined">受付</a>
+          <a :href="listUrl" :aria-current="isEventsList ? 'page' : undefined">イベント履歴</a>
+        </nav>
         <div class="header-buttons">
           <button
             class="icon-button"
@@ -144,7 +148,7 @@ watch(
       </div>
     </header>
     <main>
-      <a v-if="isEventsList" class="page-link" :href="appBase">受付に戻る</a>
+      <a v-if="isEventsList && presenceStore.authMode !== 'owner'" class="page-link" :href="appBase">受付に戻る</a>
       <p v-if="presenceStore.endpointError" class="error">
         {{ presenceStore.endpointError }}
       </p>
@@ -186,7 +190,6 @@ watch(
         </p>
         <PresenceCard />
         <ShareSessionCard v-if="presenceStore.authMode === 'owner'" />
-        <a v-if="presenceStore.authMode === 'owner'" class="page-link" :href="listUrl">イベント履歴</a>
       </template>
     </main>
   </div>
