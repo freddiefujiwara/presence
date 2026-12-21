@@ -107,7 +107,7 @@ onUnmounted(() => {
   <section class="table-wrap" style="margin-top: 16px" :aria-busy="busy">
     <h2 class="section-title">マジックリンク</h2>
     <p class="meta">
-      ログイン不要で1か月間、位置取得を依頼できるURLを発行します。新しいURLを発行すると、前のURLは無効になります。この画面を閉じると発行したURLは再表示できません。
+      ログイン不要で1か月間有効なURLです。リンクを持っている人は、位置取得の依頼と、緯度・経度を含むイベント履歴の閲覧ができます。共有先にはご注意ください。新しいURLを発行すると、前のURLは無効になります。この画面を閉じると発行したURLは再表示できません。
     </p>
     <p v-if="busy" class="meta busy-note" role="status">
       <span class="spinner" aria-hidden="true" />サーバーと通信しています…
