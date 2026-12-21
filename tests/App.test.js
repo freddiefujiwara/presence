@@ -77,7 +77,7 @@ describe("App", () => {
     expect(wrapper.find('[title="ログアウト"]').exists()).toBe(true);
   });
 
-  it("hides link management and sign-out in share mode", async () => {
+  it("hides share management in share mode and shows logout", async () => {
     mockDraftFetch();
     sessionStorage.setItem(SHARE_TOKEN_STORAGE_KEY, "dummy-share");
     const wrapper = mount(App);
