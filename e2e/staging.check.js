@@ -176,17 +176,29 @@ for (const duration of [null, 15, 30, 60, 120, 240]) {
     expect(starts).toHaveLength(0);
     try {
       await button.evaluate(el => { el.click(); el.click(); });
-      await expect.poll(() => starts.length).toBe(1);
+      if (duration === null) {
+        await expect.poll(() => starts.length).toBe(1);
+      } else {
+        // GAS sends the first measurement too; the browser only
+        // opens reception with repeat consent and never starts.
+        await expect.poll(() => ensures.length).toBe(1);
+        await expect(page.getByText("3分ごとに計測中です")).toBeVisible();
+        expect(starts).toHaveLength(0);
+      }
       await expect(readyButton).toBeDisabled();
       expect(ensures).toEqual(duration === null ? [] : [
         { action: "presence_reception_ensure", durationMinutes: duration, repeat: true, share_token: "synthetic-share" },
       ]);
       await expect(page.getByRole("dialog")).not.toBeVisible();
-      expect(starts[0]).toEqual({ action: "presence_owner_start", share_token: "synthetic-share", approved: draft });
+      if (duration === null) {
+        expect(starts[0]).toEqual({ action: "presence_owner_start", share_token: "synthetic-share", approved: draft });
+      }
     } finally {
       releaseStart();
     }
-    await expect(page.getByText("概略位置をシートに記録しました")).toBeVisible();
-    expect(starts).toHaveLength(1);
+    if (duration === null) {
+      await expect(page.getByText("概略位置をシートに記録しました")).toBeVisible();
+      expect(starts).toHaveLength(1);
+    }
   });
 }
