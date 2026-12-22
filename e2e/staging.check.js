@@ -53,7 +53,7 @@ test("a valid magic link can use history without link management controls", asyn
   const history = page.getByRole("navigation").getByRole("link", { name: "イベント履歴" });
   await expect(history).toBeVisible();
   await expect(page.getByRole("heading", { name: "マジックリンク" })).toHaveCount(0);
-  await expect(page.getByTitle("サインアウト")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /サインアウト|ログアウト/ })).toHaveCount(0);
   await expect(page).toHaveURL(/\/presence\/staging\/$/);
   await history.click();
   await expect(page.getByRole("table")).toContainText("synthetic");
@@ -98,6 +98,13 @@ for (const authMode of ["Google", "magic link"]) {
       return route.fulfill({ json, headers: { "Access-Control-Allow-Origin": appOrigin } });
     });
     await page.goto("/presence/staging/list");
+    if (authMode === "Google") {
+      const signOut = page.getByRole("button", { name: "サインアウト" });
+      await expect(signOut).toBeVisible();
+      await expect(signOut).toHaveText("⎋");
+    } else {
+      await expect(page.getByRole("button", { name: /サインアウト|ログアウト/ })).toHaveCount(0);
+    }
     await expect(page.getByRole("heading", { name: "よく行く地点を登録" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Google Maps" })).toHaveAttribute("href",
       "https://www.google.com/maps/search/?api=1&query=1%2C2");
