@@ -279,6 +279,28 @@ describe("PresenceCard", () => {
     }
   });
 
+  it("shows a GAS-confirmed halt with the stop button available", () => {
+    const store = usePresenceStore();
+    store.reception.active = true;
+    store.reception.expiresAt = "2999-01-01T00:00:00.000Z";
+    store.reception.remainingSec = 899;
+    store.reception.repeat = true;
+    store.reception.repeatCode = "repeat_halted";
+    store.phase = "state";
+    store.code = "repeat_halted";
+    store.statusText = "定期計測は中断しています";
+    store.detailText =
+      "自動送信は止まっています。停止してからもう一度お試しください。";
+    store.reception.message = store.detailText;
+    const wrapper = mount(PresenceCard);
+    expect(wrapper.text()).toContain("定期計測は中断しています");
+    expect(wrapper.text()).toContain("自動送信は止まっています");
+    expect(wrapper.text()).not.toContain("3分ごとに計測中です");
+    expect(
+      wrapper.get("button.presence-reception-close").attributes("disabled"),
+    ).toBeUndefined();
+  });
+
   it("keeps stopping reception available while waiting, dialog disabled", () => {
     const store = usePresenceStore();
     store.phase = "waiting";

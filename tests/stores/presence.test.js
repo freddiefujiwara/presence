@@ -1081,6 +1081,7 @@ describe("presence store", () => {
         code: "",
         message: "",
         busy: false,
+        repeat: false,
         repeatCode: "",
       });
       expect(store.receptionRemainingText).toBe("残り 0秒");
@@ -1125,20 +1126,39 @@ describe("presence store", () => {
       });
     });
 
-    it.each([
-      ["disabled", "位置取得は無効です"],
-      ["unavailable", "接続を確認してください"],
-      ["invalid_duration", "受付時間の選択を確認してください"],
-      ["something-else", "接続を確認してください"],
-    ])("refresh fails closed on %s with a visible reason", async (code, message) => {
-      mockFetch(jsonResponse({ code, active: false }));
+    it("refresh shows disabled as a confirmed stop", async () => {
+      mockFetch(jsonResponse({ code: "disabled", active: false }));
       const store = signInOwner();
       store.reception.active = true;
-      await expect(store.refreshReception()).resolves.toBe(code);
+      await expect(store.refreshReception()).resolves.toBe("disabled");
       expect(store.reception.active).toBe(false);
-      expect(store.reception.message).toBe(message);
+      expect(store.reception.message).toBe("位置取得は無効です");
       expect(store.receptionTimer).toBeNull();
+      expect(store.stopUnconfirmed).toBe(false);
     });
+
+    it.each(["unavailable", "invalid_duration", "something-else"])(
+      "refresh keeps the stop button on an unconfirmed %s state",
+      async (code) => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date(NOW));
+        mockFetch(jsonResponse({ code, active: false }));
+        const store = signInOwner();
+        store.reception.active = true;
+        store.reception.expiresAt = IN_15_MIN;
+        store.reception.remainingSec = 900;
+        await expect(store.refreshReception()).resolves.toBe(code);
+        // Not confirmed closed: reception may still be open and
+        // measuring server-side, so neither claim is made.
+        expect(store.reception.active).toBe(true);
+        expect(store.reception.expiresAt).toBe(IN_15_MIN);
+        expect(store.statusText).toBe("状態を確認できませんでした");
+        expect(store.reception.message).toContain("定期計測が続いている可能性があります");
+        expect(store.stopUnconfirmed).toBe(true);
+        expect(store.repeatMeasure).toBe(false);
+        expect(store.receptionTimer).not.toBeNull();
+      },
+    );
 
     it.each([
       [{}, "unavailable"],
@@ -1391,7 +1411,7 @@ describe("presence store", () => {
       expect(store.stopUnconfirmed).toBe(true);
     });
 
-    it.each(["send_unknown", "repeat_halted", "unavailable", ""])(
+    it.each(["send_unknown", "repeat_not_started", "unavailable", ""])(
       "does not show measuring when GAS did not confirm the first send (%s)",
       async (repeatCode) => {
         vi.useFakeTimers();
@@ -1401,10 +1421,27 @@ describe("presence store", () => {
         await store.requestLocationWithReception(15);
         expect(store.statusText).toBe("計測を開始できませんでした");
         expect(store.reception.active).toBe(true);
+        expect(store.reception.repeat).toBe(true);
         expect(store.repeatMeasure).toBe(false);
         expect(store.reception.message).toContain("初回送信が確認できませんでした");
       },
     );
+
+    it("shows a GAS-confirmed halt instead of measuring on the first send", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW));
+      mockFetch(jsonResponse({
+        ...openResponse(), repeat: true, repeatCode: "repeat_halted",
+      }));
+      const store = signInOwner();
+      await store.requestLocationWithReception(15);
+      expect(store.statusText).toBe("定期計測は中断しています");
+      expect(store.detailText).toContain("自動送信は止まっています");
+      expect(store.code).toBe("repeat_halted");
+      expect(store.reception.active).toBe(true);
+      expect(store.repeatMeasure).toBe(false);
+      expect(store.reception.message).toContain("自動送信は止まっています");
+    });
 
     it("shows measuring only on a GAS-confirmed start", async () => {
       vi.useFakeTimers();
@@ -1553,6 +1590,495 @@ describe("presence store", () => {
       expect(store.reception.code).toBe("unavailable");
       expect(store.reception.message).toContain("定期計測が続いている可能性があります");
       expect(store.statusText).toBe("停止できませんでした");
+    });
+
+    it("clears the measuring display on a GAS-confirmed stop", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW));
+      mockFetch(jsonResponse(CLOSED));
+      const store = signInOwner();
+      store.reception.active = true;
+      store.reception.expiresAt = IN_15_MIN;
+      store.reception.remainingSec = 900;
+      store.reception.repeat = true;
+      store.reception.repeatCode = "measuring";
+      store.repeatMeasure = true;
+      store.phase = "waiting";
+      store.statusText = "3分ごとに計測中です";
+      store.startReceptionTimer();
+      await store.closeReception();
+      expect(store.reception.active).toBe(false);
+      expect(store.reception.repeat).toBe(false);
+      expect(store.reception.repeatCode).toBe("");
+      expect(store.repeatMeasure).toBe(false);
+      expect(store.stopUnconfirmed).toBe(false);
+      expect(store.phase).toBe("state");
+      expect(store.code).toBe("not_armed");
+      expect(store.statusText).toBe("受付を開いてください");
+      expect(store.receptionTimer).toBeNull();
+    });
+
+    it("clears the measuring display when reception expires", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW));
+      const store = signInOwner();
+      store.reception.active = true;
+      store.reception.expiresAt = "2026-12-21T05:00:01.000Z";
+      store.reception.remainingSec = 1;
+      store.reception.repeat = true;
+      store.reception.repeatCode = "measuring";
+      store.repeatMeasure = true;
+      store.phase = "waiting";
+      store.statusText = "3分ごとに計測中です";
+      store.startReceptionTimer();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(store.reception.active).toBe(false);
+      expect(store.repeatMeasure).toBe(false);
+      expect(store.statusText).toBe("受付を開いてください");
+    });
+
+    it.each([
+      ["measuring", "3分ごとに計測中です", true],
+      ["waiting", "3分ごとに計測中です", true],
+      ["repeat_halted", "定期計測は中断しています", false],
+      ["repeat_not_started", "計測を開始できませんでした", false],
+    ])(
+      "prepare reflects the GAS-confirmed %s state without a draft",
+      async (repeatCode, statusText, repeatMeasure) => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date(NOW));
+        const fetchMock = mockFetch(jsonResponse({
+          ...openResponse(), repeat: true, repeatCode,
+        }));
+        const store = signInOwner();
+        await store.prepare(false);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(store.statusText).toBe(statusText);
+        expect(store.reception.active).toBe(true);
+        expect(store.reception.repeat).toBe(true);
+        expect(store.reception.repeatCode).toBe(repeatCode);
+        expect(store.repeatMeasure).toBe(repeatMeasure);
+        expect(store.requestPreview).toBeNull();
+        if (repeatCode === "repeat_halted") {
+          expect(store.reception.message).toContain("自動送信は止まっています");
+        }
+        if (repeatCode === "repeat_not_started") {
+          expect(store.reception.message).toContain("初回送信が確認できませんでした");
+        }
+      },
+    );
+
+    it("polls GAS while measuring and reflects a halt, then a stop", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW));
+      const fetchMock = mockFetch(
+        jsonResponse({ ...openResponse(), repeat: true, repeatCode: "waiting" }),
+        jsonResponse({ ...openResponse(), repeat: true, repeatCode: "repeat_halted" }),
+        jsonResponse(CLOSED),
+      );
+      const store = signInOwner();
+      await store.requestLocationWithReception(15);
+      expect(store.statusText).toBe("3分ごとに計測中です");
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(store.statusText).toBe("定期計測は中断しています");
+      expect(store.reception.message).toContain("自動送信は止まっています");
+      expect(store.reception.active).toBe(true);
+      expect(store.repeatMeasure).toBe(false);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(store.statusText).toBe("受付を開いてください");
+      expect(store.reception.active).toBe(false);
+      expect(store.stopUnconfirmed).toBe(false);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+
+    it("keeps automatic sending stopped on an unknown poll, then reflects measuring", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW));
+      mockFetch(
+        jsonResponse({ ...openResponse(), repeat: true, repeatCode: "waiting" }),
+        new Error("offline"),
+        jsonResponse({ ...openResponse(), repeat: true, repeatCode: "measuring" }),
+      );
+      const store = signInOwner();
+      await store.requestLocationWithReception(15);
+      await vi.advanceTimersByTimeAsync(30_000);
+      // Unknown is neither measuring nor stopped on screen.
+      expect(store.statusText).toBe("状態を確認できませんでした");
+      expect(store.reception.active).toBe(true);
+      expect(store.stopUnconfirmed).toBe(true);
+      expect(store.repeatMeasure).toBe(false);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(store.statusText).toBe("3分ごとに計測中です");
+      expect(store.stopUnconfirmed).toBe(false);
+      expect(store.repeatMeasure).toBe(true);
+    });
+
+    it.each([
+      ["network", new Error("offline"), "unavailable"],
+      ["busy", jsonResponse({ code: "busy", active: true }), "busy"],
+    ])(
+      "does not claim or retry a start on an unknown %s response",
+      async (_kind, result, code) => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date(NOW));
+        const fetchMock = mockFetch(result);
+        const store = signInOwner();
+        await store.requestLocationWithReception(15);
+        expect(store.statusText).toBe("計測の開始を確認できませんでした");
+        expect(store.code).toBe(code);
+        expect(store.stopUnconfirmed).toBe(true);
+        expect(store.repeatMeasure).toBe(false);
+        expect(store.reception.active).toBe(false);
+        await vi.advanceTimersByTimeAsync(600_000);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it("does not show measuring when reception opens without repeat", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW));
+      mockFetch(jsonResponse({
+        ...openResponse(), repeat: false, repeatCode: "off",
+      }));
+      const store = signInOwner();
+      await store.requestLocationWithReception(15);
+      expect(store.statusText).toBe("計測を開始できませんでした");
+      expect(store.reception.active).toBe(true);
+      expect(store.repeatMeasure).toBe(false);
+      expect(store.reception.message).toContain("初回送信が確認できませんでした");
+    });
+
+    it("clears measuring when GAS reports reception-only again", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW));
+      mockFetch(jsonResponse({
+        ...openResponse(), repeat: false, repeatCode: "off",
+      }));
+      const store = signInOwner();
+      store.reception.active = true;
+      store.reception.repeat = true;
+      store.repeatMeasure = true;
+      store.phase = "waiting";
+      store.statusText = "3分ごとに計測中です";
+      await store.refreshReception();
+      expect(store.statusText).toBe("受付中です");
+      expect(store.phase).toBe("ready");
+      expect(store.repeatMeasure).toBe(false);
+    });
+
+    it.each([
+      ["measuring", true, ""],
+      ["repeat_halted", false, "自動送信は止まっています"],
+      ["off", false, ""],
+    ])(
+      "keeps a shown location while reflecting %s in the message",
+      async (repeatCode, repeatMeasure, message) => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date(NOW));
+        mockFetch(jsonResponse({
+          ...openResponse(),
+          repeat: repeatCode !== "off",
+          repeatCode,
+        }));
+        const store = signInOwner();
+        store.reception.active = true;
+        store.repeatMeasure = true;
+        store.phase = "received";
+        store.statusText = "概略位置をシートに記録しました";
+        store.locationText = "緯度 35.123° ／ 経度 139.123°";
+        await store.refreshReception();
+        expect(store.statusText).toBe("概略位置をシートに記録しました");
+        expect(store.repeatMeasure).toBe(repeatMeasure);
+        expect(store.reception.message).toContain(message);
+      },
+    );
+
+    it.each([
+      ["measuring", true, ""],
+      ["repeat_halted", false, "自動送信は止まっています"],
+    ])(
+      "keeps a manual wait while reflecting %s",
+      async (repeatCode, repeatMeasure, message) => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date(NOW));
+        mockFetch(jsonResponse({
+          ...openResponse(), repeat: true, repeatCode,
+        }));
+        const store = signInOwner();
+        store.reception.active = true;
+        store.phase = "waiting";
+        store.statusText = "iPhoneからの返信を待っています";
+        await store.refreshReception();
+        expect(store.statusText).toBe("iPhoneからの返信を待っています");
+        expect(store.repeatMeasure).toBe(repeatMeasure);
+        expect(store.reception.message).toContain(message);
+      },
+    );
+
+    it("shows disabled instead of measuring on a confirmed disable", async () => {
+      mockFetch(jsonResponse({ code: "disabled", active: false }));
+      const store = signInOwner();
+      store.reception.active = true;
+      store.reception.repeat = true;
+      store.repeatMeasure = true;
+      store.phase = "waiting";
+      store.statusText = "3分ごとに計測中です";
+      await store.refreshReception();
+      expect(store.statusText).toBe("位置取得は無効です");
+      expect(store.code).toBe("disabled");
+      expect(store.reception.active).toBe(false);
+      expect(store.repeatMeasure).toBe(false);
+    });
+
+    it("keeps a shown location on a confirmed disable while measuring", async () => {
+      mockFetch(jsonResponse({ code: "disabled", active: false }));
+      const store = signInOwner();
+      store.reception.active = true;
+      store.repeatMeasure = true;
+      store.phase = "received";
+      store.statusText = "概略位置をシートに記録しました";
+      store.locationText = "緯度 35.123° ／ 経度 139.123°";
+      await store.refreshReception();
+      expect(store.statusText).toBe("概略位置をシートに記録しました");
+      expect(store.reception.active).toBe(false);
+      expect(store.repeatMeasure).toBe(false);
+      expect(store.reception.message).toBe("位置取得は無効です");
+    });
+
+    it.each(["resolve", "reject"])(
+      "a late status %s after a confirmed stop does not resurrect measuring",
+      async (mode) => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date(NOW));
+        let settle;
+        const pending = new Promise((resolve, reject) => {
+          settle = mode === "resolve" ? resolve : reject;
+        });
+        const fetchMock = vi.fn()
+          .mockImplementationOnce(() => pending)
+          .mockResolvedValueOnce(jsonResponse(CLOSED));
+        vi.stubGlobal("fetch", fetchMock);
+        const store = signInOwner();
+        store.reception.active = true;
+        store.reception.expiresAt = IN_15_MIN;
+        store.reception.repeat = true;
+        store.repeatMeasure = true;
+        store.phase = "waiting";
+        store.statusText = "3分ごとに計測中です";
+        const refreshing = store.refreshReception();
+        await store.closeReception();
+        expect(store.statusText).toBe("受付を開いてください");
+        settle(mode === "resolve"
+          ? jsonResponse({ ...openResponse(), repeat: true, repeatCode: "measuring" })
+          : new Error("offline"));
+        await expect(refreshing).resolves.toBe("stale");
+        expect(store.reception.active).toBe(false);
+        expect(store.statusText).toBe("受付を開いてください");
+        expect(store.repeatMeasure).toBe(false);
+      },
+    );
+
+    it("prepare does not resurrect measuring after a stop during its status check", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW));
+      let resolveStatus;
+      const fetchMock = vi.fn()
+        .mockImplementationOnce(() => new Promise((resolve) => {
+          resolveStatus = resolve;
+        }))
+        .mockResolvedValueOnce(jsonResponse(CLOSED));
+      vi.stubGlobal("fetch", fetchMock);
+      const store = signInOwner();
+      store.reception.active = true;
+      store.reception.expiresAt = IN_15_MIN;
+      store.reception.repeat = true;
+      store.repeatMeasure = true;
+      store.phase = "waiting";
+      store.statusText = "3分ごとに計測中です";
+      const preparing = store.prepare(false);
+      await store.closeReception();
+      resolveStatus(jsonResponse({
+        ...openResponse(), repeat: true, repeatCode: "measuring",
+      }));
+      await preparing;
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(store.reception.active).toBe(false);
+      expect(store.statusText).toBe("受付を開いてください");
+    });
+
+    it.each(["resolve", "reject"])(
+      "a late draft %s after a stop does not reopen the display",
+      async (mode) => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date(NOW));
+        let settleDraft;
+        const fetchMock = vi.fn()
+          .mockResolvedValueOnce(jsonResponse(openResponse()))
+          .mockImplementationOnce(() => new Promise((resolve, reject) => {
+            settleDraft = mode === "resolve" ? resolve : reject;
+          }))
+          .mockResolvedValueOnce(jsonResponse(CLOSED));
+        vi.stubGlobal("fetch", fetchMock);
+        const store = signInOwner();
+        store.reception.active = true;
+        store.reception.expiresAt = IN_15_MIN;
+        const preparing = store.prepare(false);
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+        await store.closeReception();
+        settleDraft(mode === "resolve"
+          ? jsonResponse(DRAFT)
+          : new Error("offline"));
+        await preparing;
+        expect(store.reception.active).toBe(false);
+        expect(store.statusText).toBe("受付を開いてください");
+        expect(store.requestPreview).toBeNull();
+        expect(store.draft).toBeNull();
+      },
+    );
+
+    it("poll skips guards and reception-only state", async () => {
+      const fetchMock = mockFetch();
+      const store = signInOwner();
+      store.reception.active = true;
+      store.reception.repeat = true;
+      store.receptionRefreshing = true;
+      await store.pollReceptionStatus();
+      store.receptionRefreshing = false;
+      store.preparing = true;
+      await store.pollReceptionStatus();
+      store.preparing = false;
+      store.reception.busy = true;
+      await store.pollReceptionStatus();
+      store.reception.busy = false;
+      store.authMode = "none";
+      await store.pollReceptionStatus();
+      store.authMode = "owner";
+      store.phase = "waiting";
+      await store.pollReceptionStatus();
+      store.phase = "ready";
+      store.reception.repeat = false;
+      await store.pollReceptionStatus();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("never sends manually on top of a repeat reception", async () => {
+      const fetchMock = mockFetch();
+      const store = signInOwner();
+      store.reception.active = true;
+      store.reception.repeat = true;
+      store.reception.repeatCode = "repeat_halted";
+      store.phase = "state";
+      store.code = "repeat_halted";
+      store.requestPreview = { ...DRAFT };
+      await store.requestLocationOnce();
+      await store.sendDraft({ ...DRAFT });
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(store.requestPreview).toEqual(DRAFT);
+    });
+
+    it("clears measuring and warns when auth is lost while measuring", async () => {
+      mockFetch(jsonResponse({ status: 401, error: "unauthorized" }));
+      const store = signInOwner();
+      store.reception.active = true;
+      store.reception.repeat = true;
+      store.repeatMeasure = true;
+      store.phase = "waiting";
+      store.statusText = "3分ごとに計測中です";
+      await store.refreshReception();
+      expect(store.authMode).toBe("none");
+      expect(store.statusText).toBe("停止が確認できていません");
+      expect(store.stopUnconfirmed).toBe(true);
+      expect(store.repeatMeasure).toBe(false);
+    });
+
+    it("warns that signing out does not stop an open reception", async () => {
+      mockFetch(jsonResponse({ revoked: true }));
+      const store = signInOwner();
+      store.reception.active = true;
+      store.reception.repeat = true;
+      store.reception.repeatCode = "repeat_halted";
+      await store.logout();
+      expect(store.authMode).toBe("none");
+      expect(store.stopUnconfirmed).toBe(true);
+      expect(store.reception.active).toBe(false);
+    });
+
+    it("prepare keeps the unconfirmed warning and stop button on an unknown state", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW));
+      const fetchMock = mockFetch(new Error("offline"));
+      const store = signInOwner();
+      store.reception.active = true;
+      store.reception.expiresAt = IN_15_MIN;
+      store.reception.repeat = true;
+      store.repeatMeasure = true;
+      store.phase = "waiting";
+      store.statusText = "3分ごとに計測中です";
+      await store.prepare(false);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(store.statusText).toBe("状態を確認できませんでした");
+      expect(store.reception.active).toBe(true);
+      expect(store.stopUnconfirmed).toBe(true);
+      expect(store.repeatMeasure).toBe(false);
+      expect(store.requestPreview).toBeNull();
+    });
+
+    it("open keeps the unconfirmed warning while reception was already open", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW));
+      mockFetch(jsonResponse({ code: "unavailable", active: false }));
+      const store = signInOwner();
+      store.reception.active = true;
+      store.reception.expiresAt = IN_15_MIN;
+      store.reception.remainingSec = 900;
+      store.startReceptionTimer();
+      await store.openReception();
+      expect(store.reception.active).toBe(true);
+      expect(store.statusText).toBe("状態を確認できませんでした");
+      expect(store.stopUnconfirmed).toBe(true);
+    });
+
+    it.each([
+      ["location", { locationText: "緯度 35.123° ／ 経度 139.123°", phase: "received", statusText: "概略位置をシートに記録しました" }],
+      ["manual wait", { phase: "waiting", statusText: "iPhoneからの返信を待っています" }],
+    ])(
+      "keeps the %s display on an unknown state while warning",
+      async (_kind, display) => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date(NOW));
+        mockFetch(new Error("offline"));
+        const store = signInOwner();
+        Object.assign(store, display);
+        store.reception.active = true;
+        store.reception.expiresAt = IN_15_MIN;
+        store.reception.repeat = true;
+        await store.refreshReception();
+        expect(store.statusText).toBe(display.statusText);
+        expect(store.reception.active).toBe(true);
+        expect(store.stopUnconfirmed).toBe(true);
+        expect(store.reception.message).toContain("定期計測が続いている可能性があります");
+      },
+    );
+
+    it("does not warn about an unknown start on a confirmed disable", async () => {
+      mockFetch(jsonResponse({ code: "disabled", active: false }));
+      const store = signInOwner();
+      await store.requestLocationWithReception(15);
+      expect(store.statusText).toBe("位置取得は無効です");
+      expect(store.stopUnconfirmed).toBe(false);
+      expect(store.repeatMeasure).toBe(false);
+    });
+
+    it("does not show measuring when an open response omits repeat state", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW));
+      mockFetch(jsonResponse(openResponse()));
+      const store = signInOwner();
+      await store.requestLocationWithReception(15);
+      expect(store.statusText).toBe("計測を開始できませんでした");
+      expect(store.code).toBe("unavailable");
+      expect(store.reception.active).toBe(true);
+      expect(store.repeatMeasure).toBe(false);
     });
 
     it("gates the request button on reception in every phase", () => {

@@ -66,6 +66,19 @@ describe("Presence WebMCP", () => {
     expect(store.closeReception).toHaveBeenCalledTimes(1);
   });
 
+  it("reports the GAS-confirmed repeat state in status", async () => {
+    const { call, store } = harness({ open: true });
+    store.reception.repeat = true;
+    store.reception.repeatCode = "repeat_halted";
+    store.stopUnconfirmed = true;
+    expect(await call("status")).toMatchObject({
+      receptionActive: true,
+      repeat: true,
+      repeatCode: "repeat_halted",
+      stopUnconfirmed: true,
+    });
+  });
+
   it("does not prepare when reception is closed", async () => {
     const { call, store } = harness();
     expect((await call("prepare")).code).toBe("not_armed");

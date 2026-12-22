@@ -17,6 +17,9 @@ const status = (store) => ({
   code: store.code,
   receptionActive: store.reception.active,
   remainingSec: store.reception.remainingSec,
+  repeat: store.reception.repeat === true,
+  repeatCode: store.reception.repeatCode ?? "",
+  stopUnconfirmed: store.stopUnconfirmed === true,
   message: store.reception.message || store.statusText,
 });
 const cleanDraft = ({ from, to, subject, body }) => ({ from, to, subject, body });

@@ -17,6 +17,8 @@ export const PRESENCE_MESSAGES = {
   unavailable: "接続を確認してください",
   approve: "下書きを確認し直してください",
   send_unknown: "メール送信を確認できませんでした",
+  repeat_halted: "定期計測は中断しています",
+  repeat_not_started: "定期計測は開始できていません",
   unexpected: "有効な位置データを受け取れませんでした",
   save_failed: "位置は受信しましたが、シートへの記録を確認できませんでした",
   expired: "返信の期限が切れました",
@@ -40,6 +42,9 @@ export function presenceStatusText(code) {
 export function presenceDetailText(code) {
   if (code === "send_unknown") {
     return "自動では再送しません。";
+  }
+  if (code === "repeat_halted" || code === "repeat_not_started") {
+    return "自動送信は止まっています。停止してからもう一度お試しください。";
   }
   if (code === "disabled") {
     return "現在、メール送信も位置取得も行いません。";

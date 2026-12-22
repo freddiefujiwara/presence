@@ -40,6 +40,10 @@ describe("presenceStatusText", () => {
       "位置は受信しましたが、シートへの記録を確認できませんでした",
     );
     expect(presenceStatusText("expired")).toBe("返信の期限が切れました");
+    expect(presenceStatusText("repeat_halted")).toBe("定期計測は中断しています");
+    expect(presenceStatusText("repeat_not_started")).toBe(
+      "定期計測は開始できていません",
+    );
   });
 
   it("falls back to unavailable for unknown codes", () => {
@@ -51,6 +55,15 @@ describe("presenceStatusText", () => {
 describe("presenceDetailText", () => {
   it("never resends automatically after send_unknown", () => {
     expect(presenceDetailText("send_unknown")).toBe("自動では再送しません。");
+  });
+
+  it("keeps automatic sending stopped when repeat is halted or not started", () => {
+    expect(presenceDetailText("repeat_halted")).toBe(
+      "自動送信は止まっています。停止してからもう一度お試しください。",
+    );
+    expect(presenceDetailText("repeat_not_started")).toBe(
+      "自動送信は止まっています。停止してからもう一度お試しください。",
+    );
   });
 
   it("explains the disabled state", () => {
