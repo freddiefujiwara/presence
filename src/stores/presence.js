@@ -43,6 +43,9 @@ export const SHARE_TOKEN_STORAGE_KEY = storageKey("presence-share-token");
 export const POLL_INTERVAL_MS = 1500;
 export const LOCATION_TTL_MS = 90000;
 export const RECEPTION_TICK_MS = 1000;
+// How often an open page re-checks GAS for the confirmed repeat
+// state (measuring / halted / stopped by another client).
+export const RECEPTION_STATUS_POLL_SEC = 30;
 
 const LOGIN_FAILED_MESSAGE = "ログインに失敗しました。もう一度お試しください。";
 const ACCOUNT_NOT_ALLOWED_MESSAGE = "このアカウントでは利用できません。";
@@ -103,9 +106,10 @@ export const usePresenceStore = defineStore("presence", {
     historyPlacesAccess: "",
     loginError: "",
     issuedShare: null,
-    // Reception opened on this page (15 minutes by default, or
-    // 2 hours when out). Opening it alone fetches no location and
-    // sends no mail; each explicit request fetches once.
+    // Reception opened on this page (15/30/60 minutes or 2/4
+    // hours). Opening it alone fetches no location and sends no
+    // mail; once a measurement is requested it repeats every
+    // 3 minutes while reception stays open.
     reception: {
       active: false,
       expiresAt: "",
@@ -114,8 +118,13 @@ export const usePresenceStore = defineStore("presence", {
       code: "",
       message: "",
       busy: false,
+      repeat: false,
+      repeatCode: "",
     },
     receptionTimer: null,
+    receptionRefreshing: false,
+    repeatMeasure: false,
+    stopUnconfirmed: false,
     // Explicit location request state.
     phase: "checking",
     // True while prepare() is talking to GAS (reception status or
@@ -244,6 +253,18 @@ export const usePresenceStore = defineStore("presence", {
       if (!status) {
         return false;
       }
+      // Auth expiry must not silently drop a possibly-running
+      // repeat: keep the warning (and, after re-login, the stop
+      // button via the refreshed reception) until stop is confirmed.
+      if (this.reception.active) this.stopUnconfirmed = true;
+      if (this.repeatMeasure) {
+        // Measuring is no longer confirmed once auth is lost.
+        this.phase = "state";
+        this.code = "unavailable";
+        this.statusText = "停止が確認できていません";
+        this.detailText =
+          "定期計測が続いている可能性があります。再度ログインして停止してください。";
+      }
       this.stopPolling();
       this.clearLocation();
       this.resetReception();
@@ -361,6 +382,8 @@ export const usePresenceStore = defineStore("presence", {
     async logout() {
       const sessionToken =
         globalThis.localStorage?.getItem(SESSION_TOKEN_STORAGE_KEY) ?? "";
+      // Signing out does not stop reception server-side.
+      if (this.reception.active) this.stopUnconfirmed = true;
       this.stopPolling();
       this.clearLocation();
       this.draft = null;
@@ -418,6 +441,7 @@ export const usePresenceStore = defineStore("presence", {
     /** Forget reception locally and stop its countdown (logout etc.). */
     resetReception() {
       this.requestPreview = null;
+      this.stopRepeatMeasure();
       this.stopReceptionTimer();
       this.reception = {
         active: false,
@@ -427,6 +451,8 @@ export const usePresenceStore = defineStore("presence", {
         code: "",
         message: "",
         busy: false,
+        repeat: false,
+        repeatCode: "",
       };
     },
     stopReceptionTimer() {
@@ -452,27 +478,65 @@ export const usePresenceStore = defineStore("presence", {
       const remainingSec = receptionRemainingSec(this.reception.expiresAt);
       if (remainingSec > 0) {
         this.reception.remainingSec = remainingSec;
+        if (remainingSec % RECEPTION_STATUS_POLL_SEC === 0) {
+          void this.pollReceptionStatus();
+        }
         return;
       }
+      const wasMeasuring = this.repeatMeasure;
       this.requestPreview = null;
       this.reception.active = false;
       this.reception.expiresAt = "";
       this.reception.remainingSec = 0;
       this.reception.code = "closed";
+      this.reception.repeat = false;
+      this.reception.repeatCode = "";
       this.reception.message = "";
+      this.stopUnconfirmed = false;
+      this.stopRepeatMeasure();
       this.stopReceptionTimer();
-      this.alignClosedStatus("closed");
+      this.alignClosedStatus("closed", wasMeasuring);
+    },
+    /**
+     * Re-check the GAS-confirmed reception/repeat state while the
+     * page stays open, so a halt, a confirmed start, or a stop by
+     * another client reaches the screen without a reload. A manual
+     * request in flight owns the status (and re-checks reception
+     * when it settles), so polling skips it; measuring does not.
+     */
+    async pollReceptionStatus() {
+      const manualInFlight =
+        (this.phase === "waiting" || this.phase === "sending") &&
+        !this.repeatMeasure;
+      if (
+        this.receptionRefreshing ||
+        this.preparing ||
+        this.reception.busy ||
+        this.authMode === "none" ||
+        manualInFlight ||
+        (!this.reception.repeat && !this.repeatMeasure && !this.stopUnconfirmed)
+      ) {
+        return;
+      }
+      this.receptionRefreshing = true;
+      try {
+        await this.refreshReception();
+      } finally {
+        this.receptionRefreshing = false;
+      }
     },
     /**
      * Show why requests cannot start, unless a location is on screen
      * or a request is already in flight (those keep their status;
-     * clearing the display re-checks reception afterwards).
+     * clearing the display re-checks reception afterwards). A
+     * confirmed stop/expiry of repeat measuring forces the closed
+     * status even from the measuring phase, so "計測中" never
+     * outlives the stop that GAS confirmed.
      */
-    alignClosedStatus(code) {
+    alignClosedStatus(code, force = false) {
       if (
         this.locationText ||
-        this.phase === "waiting" ||
-        this.phase === "sending"
+        (!force && (this.phase === "waiting" || this.phase === "sending"))
       ) {
         return;
       }
@@ -484,13 +548,64 @@ export const usePresenceStore = defineStore("presence", {
      * opens reception; everything else fails closed with a reason.
      */
     applyReception(json) {
+      const wasMeasuring = this.repeatMeasure;
+      const manualInFlight =
+        (this.phase === "waiting" || this.phase === "sending") &&
+        !wasMeasuring;
       if (isOpenReception(json)) {
+        const repeatCode = json.repeatCode ?? "";
+        const repeat =
+          json.repeat === true ||
+          ["measuring", "waiting", "waiting_interval", "repeat_halted",
+            "repeat_not_started"].includes(repeatCode);
         this.reception.active = true;
         this.reception.expiresAt = json.expiresAt;
         this.reception.remainingSec = receptionRemainingSec(json.expiresAt);
         this.reception.code = "open";
-        this.reception.message = "";
+        this.reception.repeat = repeat;
+        this.reception.repeatCode = repeatCode;
+        // GAS confirmed the current state, so any earlier
+        // unconfirmed-stop warning is resolved by what follows.
+        this.stopUnconfirmed = false;
         this.startReceptionTimer();
+        if (["measuring", "waiting", "waiting_interval"].includes(repeatCode)) {
+          // Only a GAS-confirmed start may read as measuring.
+          this.repeatMeasure = true;
+          this.reception.message = "";
+          if (!this.locationText && !manualInFlight) {
+            this.phase = "waiting";
+            this.code = "";
+            this.statusText = "3分ごとに計測中です";
+            this.detailText = "受付が終わるまで計測を続けます。";
+          }
+        } else if (repeat) {
+          // Halted, not started, or an unconfirmed first send:
+          // automatic sending stays stopped on screen too, with
+          // reception (and the stop button) kept open.
+          this.repeatMeasure = false;
+          this.reception.message =
+            repeatCode === "repeat_halted"
+              ? presenceDetailText("repeat_halted")
+              : "初回送信が確認できませんでした。停止してからもう一度お試しください。";
+          if (!this.locationText && !manualInFlight) {
+            this.phase = "state";
+            this.code = repeatCode || "unavailable";
+            this.statusText =
+              repeatCode === "repeat_halted"
+                ? presenceStatusText("repeat_halted")
+                : "計測を開始できませんでした";
+            this.detailText = this.reception.message;
+          }
+        } else {
+          this.repeatMeasure = false;
+          this.reception.message = "";
+          if (wasMeasuring && !this.locationText && !manualInFlight) {
+            this.phase = "ready";
+            this.code = "";
+            this.statusText = "受付中です";
+            this.detailText = DEFAULT_DETAIL;
+          }
+        }
         return "open";
       }
       let code = json?.code ?? "unavailable";
@@ -498,13 +613,54 @@ export const usePresenceStore = defineStore("presence", {
         code = "unavailable";
       }
       this.requestPreview = null;
-      this.reception.active = false;
-      this.reception.expiresAt = "";
-      this.reception.remainingSec = 0;
+      if (code === "closed" || code === "disabled") {
+        // GAS confirmed the stop: measuring must not remain.
+        this.reception.active = false;
+        this.reception.expiresAt = "";
+        this.reception.remainingSec = 0;
+        this.reception.code = code;
+        this.reception.repeat = false;
+        this.reception.repeatCode = "";
+        this.stopUnconfirmed = false;
+        this.reception.message =
+          code === "closed" ? "" : presenceStatusText(code);
+        this.stopRepeatMeasure();
+        this.stopReceptionTimer();
+        if (
+          !this.locationText &&
+          (wasMeasuring ||
+            (this.phase !== "waiting" && this.phase !== "sending"))
+        ) {
+          this.setCode(code === "closed" ? "not_armed" : code);
+        }
+        return code;
+      }
       this.reception.code = code;
-      this.reception.message =
-        code === "closed" ? "" : presenceStatusText(code);
-      this.stopReceptionTimer();
+      if (this.reception.active) {
+        // Unknown or rejected: reception and repeat measuring may
+        // still be running server-side. Keep the stop button and
+        // the countdown, claim neither measuring nor stopped, and
+        // let the status poll reflect the confirmed state later.
+        this.stopUnconfirmed = true;
+        this.repeatMeasure = false;
+        this.reception.message =
+          "状態を確認できませんでした。定期計測が続いている可能性があります。停止するか、しばらく待ってください。";
+        if (!this.locationText && !manualInFlight) {
+          this.phase = "state";
+          this.code = code;
+          this.statusText = "状態を確認できませんでした";
+          this.detailText = this.reception.message;
+        }
+        if (!this.receptionTimer) {
+          this.startReceptionTimer();
+        }
+      } else {
+        this.reception.repeat = false;
+        this.reception.repeatCode = "";
+        this.reception.message = presenceStatusText(code);
+        this.stopRepeatMeasure();
+        this.stopReceptionTimer();
+      }
       return code;
     },
     /**
@@ -513,6 +669,7 @@ export const usePresenceStore = defineStore("presence", {
      * already returned the page to the login gate.
      */
     async refreshReception() {
+      const epoch = this.pollingEpoch;
       let json;
       try {
         json = await postActionJson({
@@ -520,10 +677,18 @@ export const usePresenceStore = defineStore("presence", {
           ...this.authPayload(),
         });
       } catch {
+        // A stop that landed while this check was in flight wins
+        // over its late result, confirmed or not.
+        if (epoch !== this.pollingEpoch) {
+          return "stale";
+        }
         return this.applyReception({ code: "unavailable" });
       }
       if (this.handleAuthFailure(json)) {
         return "auth";
+      }
+      if (epoch !== this.pollingEpoch) {
+        return "stale";
       }
       return this.applyReception(json);
     },
@@ -533,10 +698,14 @@ export const usePresenceStore = defineStore("presence", {
      */
     alignOpenStatus() {
       if (
+        this.reception.repeat ||
         this.locationText ||
         this.phase === "waiting" ||
         this.phase === "sending"
       ) {
+        // Repeat state was already reflected by applyReception
+        // (measuring / halted / not started); never overwrite it
+        // with a plain "受付中".
         return;
       }
       this.phase = "ready";
@@ -549,7 +718,7 @@ export const usePresenceStore = defineStore("presence", {
      * no location, asks for no draft, and sends no mail; the next
      * explicit request does that.
      */
-    async openReception(durationMinutes = this.reception.durationMinutes, action = "presence_reception_open") {
+    async openReception(durationMinutes = this.reception.durationMinutes, action = "presence_reception_open", repeat = false) {
       if (this.reception.busy || this.preparing) {
         return;
       }
@@ -561,6 +730,7 @@ export const usePresenceStore = defineStore("presence", {
             action,
             ...this.authPayload(),
             durationMinutes,
+            repeat,
           });
         } catch {
           json = { code: "unavailable" };
@@ -571,9 +741,11 @@ export const usePresenceStore = defineStore("presence", {
         const code = this.applyReception(json);
         if (code === "open") {
           this.alignOpenStatus();
-        } else {
+        } else if (!this.reception.active) {
           this.alignClosedStatus(code);
         }
+        // An unknown result while reception was already open keeps
+        // the unconfirmed-state warning applyReception set.
         return code;
       } finally {
         this.reception.busy = false;
@@ -581,9 +753,16 @@ export const usePresenceStore = defineStore("presence", {
     },
     /** Stop reception at once; an unconfirmed stop keeps it open. */
     async closeReception() {
-      if (this.reception.busy || this.preparing || !this.reception.active) {
+      // An unconfirmed start/stop must always be stoppable, even
+      // when this page never saw reception as active: GAS may
+      // have opened it and started measuring.
+      if (this.reception.busy ||
+          (!this.reception.active && !this.stopUnconfirmed)) {
         return;
       }
+      // Stopping must work while a measurement is pending too:
+      // cancel local polling first, then close server-side.
+      this.stopPolling();
       this.reception.busy = true;
       try {
         let json;
@@ -598,20 +777,27 @@ export const usePresenceStore = defineStore("presence", {
         if (this.handleAuthFailure(json)) {
           return;
         }
-        if (json?.code === "unavailable") {
-          // The stop was not confirmed, so reception may still be
-          // open server-side: keep counting down and say so.
-          this.reception.code = "unavailable";
+        if (json?.code === "open") {
+          this.applyReception(json);
+        }
+        if (json?.code !== "closed" && json?.code !== "disabled") {
+          // The stop was not confirmed (rejected or unreachable),
+          // so reception and repeat measuring may still be running
+          // server-side: keep the stop button and say so plainly.
+          this.reception.active = true;
+          this.stopUnconfirmed = true;
+          this.reception.code = json?.code ?? "unavailable";
           this.reception.message =
-            "停止を確認できませんでした。接続を確認してください。";
+            "停止できませんでした。定期計測が続いている可能性があります。もう一度停止してください。";
+          this.statusText = "停止できませんでした";
+          this.detailText =
+            "定期計測が続いている可能性があります。もう一度停止してください。";
           return;
         }
+        // applyReception clears a measuring display on a
+        // GAS-confirmed stop; alignClosedStatus covers the rest.
         const code = this.applyReception(json);
-        if (code === "open") {
-          this.alignOpenStatus();
-        } else {
-          this.alignClosedStatus(code);
-        }
+        this.alignClosedStatus(code);
       } finally {
         this.reception.busy = false;
       }
@@ -642,12 +828,23 @@ export const usePresenceStore = defineStore("presence", {
       }
     },
     async prepareOnce(showDraft, receptionCode) {
+      const epoch = this.pollingEpoch;
       receptionCode ??= await this.refreshReception();
-      if (receptionCode === "auth") {
+      if (receptionCode === "auth" || receptionCode === "stale") {
         return;
       }
       if (receptionCode !== "open") {
-        this.setCode(receptionCode === "closed" ? "not_armed" : receptionCode);
+        if (!this.reception.active) {
+          this.setCode(receptionCode === "closed" ? "not_armed" : receptionCode);
+        }
+        // Still active means the state is unconfirmed; keep the
+        // warning and stop button applyReception left in place.
+        return;
+      }
+      if (this.reception.repeat) {
+        // GAS owns repeat measuring (measuring / halted / not
+        // started, already reflected): no manual draft may be
+        // offered on top of it, and none is needed.
         return;
       }
       let json;
@@ -657,10 +854,18 @@ export const usePresenceStore = defineStore("presence", {
           ...this.authPayload(),
         });
       } catch {
+        if (epoch !== this.pollingEpoch) {
+          return;
+        }
         this.setCode("unavailable");
         return;
       }
       if (this.handleAuthFailure(json)) {
+        return;
+      }
+      if (epoch !== this.pollingEpoch) {
+        // A stop landed while the draft was in flight; its
+        // confirmed state wins over this late draft.
         return;
       }
       if (!isDraft(json)) {
@@ -680,25 +885,66 @@ export const usePresenceStore = defineStore("presence", {
       this.requestPreview = preview;
       if (showDraft) this.draft = preview;
     },
-    /** One press with a duration also authorizes one wake email.
-     * The server preserves any reception opened meanwhile by another client.
+    /** One press with a duration opens reception and starts
+     * measuring every 3 minutes until reception ends. The server
+     * preserves any reception opened meanwhile by another client.
      * Never fall back to a replacing open or send after an uncertain response.
      */
     async requestLocationWithReception(durationMinutes) {
+      // Same screen and operation for owner and share sessions;
+      // GAS alone decides: repeat measuring starts only for the
+      // owner session, a share session gets repeat_owner_only.
       if (this.gasBusy || this.draft || this.reception.active) return;
       this.clearLocation();
-      const code = await this.openReception(durationMinutes, "presence_reception_ensure");
-      if (code !== "open") return;
-      await this.prepare(false, code);
-      await this.requestLocationOnce();
+      const code = await this.openReception(durationMinutes, "presence_reception_ensure", true);
+      if (code !== "open") {
+        this.stopRepeatMeasure();
+        if (code === "unavailable" || code === "busy") {
+          // The response is unknown: GAS may have opened reception
+          // and started measuring. The browser sends nothing on
+          // its own, and the warning stays until a later status
+          // check (or pressing a duration again, which ensures the
+          // same reception) confirms the actual state.
+          this.stopUnconfirmed = true;
+          this.phase = "state";
+          this.code = code;
+          this.statusText = "計測の開始を確認できませんでした";
+          this.detailText =
+            "定期計測が始まっている可能性があります。今すぐ停止するか、もう一度押して状態を確認してください。";
+          this.reception.message = this.detailText;
+        }
+        return;
+      }
+      // GAS sends the first measurement as well as the repeats;
+      // the browser never sends, so they cannot duplicate.
+      // applyReception has already reflected the GAS-confirmed
+      // state: measuring only on a confirmed start, halted /
+      // not-started otherwise, with the stop button kept open.
+      if (!this.repeatMeasure && !this.reception.repeat) {
+        // Reception opened without repeat (for example an older
+        // GAS): that is not a measuring start either.
+        this.phase = "state";
+        this.code = this.reception.repeatCode || "unavailable";
+        this.statusText = "計測を開始できませんでした";
+        this.detailText =
+          "初回送信が確認できませんでした。停止してからもう一度お試しください。";
+        this.reception.message = this.detailText;
+      }
     },
     // This action is only called by an explicit UI press on the displayed
     // draft. WebMCP continues to use its separate draft/confirmation path.
     async requestLocationOnce() {
-      if (this.gasBusy || this.draft || !this.requestPreview || !this.reception.active) return;
+      if (this.gasBusy || this.draft || !this.requestPreview || !this.reception.active || this.reception.repeat) return;
       const approved = this.requestPreview;
       this.requestPreview = null;
+      // Only the first measurement starts here; the server-side
+      // tick repeats every 3 minutes, so the browser never sends
+      // a duplicate for the same slot.
       await this.sendDraft(approved);
+    },
+    /** Stop the 3-minute repeat (close, expiry, sign-out, unmount). */
+    stopRepeatMeasure() {
+      this.repeatMeasure = false;
     },
     /**
      * The request button: clear a shown location (then re-check
@@ -752,8 +998,11 @@ export const usePresenceStore = defineStore("presence", {
       if (
         !approved ||
         this.phase === "sending" ||
-        this.phase === "waiting"
+        this.phase === "waiting" ||
+        this.reception.repeat
       ) {
+        // A manual send must never resume a halted repeat or
+        // duplicate a measuring one; GAS owns repeat sending.
         return;
       }
       if (!this.reception.active) {
@@ -765,6 +1014,7 @@ export const usePresenceStore = defineStore("presence", {
       }
       this.draft = null;
       this.sendGeneration += 1;
+      const startEpoch = this.pollingEpoch;
       this.phase = "sending";
       this.statusText = "送信中です";
       let json;
@@ -775,10 +1025,12 @@ export const usePresenceStore = defineStore("presence", {
           approved,
         });
       } catch {
+        if (startEpoch !== this.pollingEpoch) return;
         this.setCode("send_unknown");
         await this.refreshReception();
         return;
       }
+      if (startEpoch !== this.pollingEpoch) return;
       if (this.handleAuthFailure(json)) {
         return;
       }

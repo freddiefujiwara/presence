@@ -158,6 +158,10 @@ watch(
         <p class="meta">
           この一時アクセスリンクは無効か、期限切れです。発行者に新しいリンクを依頼してください。
         </p>
+        <p v-if="presenceStore.stopUnconfirmed" class="error">
+          停止が確認できていません。定期計測が続いている可能性があります。新しいリンクで開いて停止してください。
+        </p>
+
       </section>
       <section
         v-else-if="presenceStore.showLoginGate"
@@ -165,6 +169,9 @@ watch(
       >
         <h2 class="section-title">Googleログインが必要です</h2>
         <p class="meta">許可されたアカウントでサインインしてください。</p>
+        <p v-if="presenceStore.stopUnconfirmed" class="error">
+          停止が確認できていません。定期計測が続いている可能性があります。再度ログインして停止してください。
+        </p>
         <p v-if="presenceStore.loginError" class="error">
           {{ presenceStore.loginError }}
         </p>

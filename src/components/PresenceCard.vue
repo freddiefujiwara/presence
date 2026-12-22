@@ -3,7 +3,12 @@ import PresenceResultMap from "@/components/PresenceResultMap.vue";
 import { registerPresenceTools } from "@/webmcp";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { usePresenceStore } from "@/stores/presence";
-import { formatDraft } from "@/domain/presence";
+import { formatDraft, RECEPTION_DURATIONS } from "@/domain/presence";
+
+const durationOptions = RECEPTION_DURATIONS.map((minutes) => ({
+  minutes,
+  label: minutes < 60 ? `${minutes}分` : `${minutes / 60}時間`,
+}));
 
 const store = usePresenceStore();
 const dialog = ref(null);
@@ -53,13 +58,14 @@ onBeforeUnmount(() => {
   window.removeEventListener("pagehide", onPageHide);
   store.stopPolling();
   store.stopReceptionTimer();
+  store.stopRepeatMeasure();
   store.clearLocation();
 });
 </script>
 
 <template>
   <section class="table-wrap presence-card" aria-labelledby="presence-status">
-    <p class="meta presence-eyebrow">本人専用 · 概略位置（明示依頼の都度）</p>
+    <p class="meta presence-eyebrow">本人専用 · 概略位置（受付中は3分ごとに計測）</p>
     <h2 id="presence-status" class="section-title" role="status">
       {{ store.statusText }}
     </h2>
@@ -78,7 +84,7 @@ onBeforeUnmount(() => {
           <button
             class="theme-toggle presence-reception-close"
             type="button"
-            :disabled="store.gasBusy"
+            :disabled="store.reception.busy"
             @click="store.closeReception()"
           >
             今すぐ停止
@@ -86,39 +92,43 @@ onBeforeUnmount(() => {
         </p>
       </template>
       <template v-else>
+        <p v-if="store.stopUnconfirmed">
+          <button
+            class="theme-toggle presence-reception-close"
+            type="button"
+            :disabled="store.reception.busy"
+            @click="store.closeReception()"
+          >
+            今すぐ停止
+          </button>
+        </p>
         <p class="presence-reception-durations">
           <button
-            v-for="option in [{ minutes: 15, label: '15分' }, { minutes: 120, label: '2時間' }]"
+            v-for="option in durationOptions"
             :key="option.minutes"
             class="theme-toggle presence-one-tap"
             type="button"
             aria-describedby="presence-mail-note"
             :disabled="store.gasBusy || store.phase === 'checking'"
             @click="store.requestLocationWithReception(option.minutes)"
-          >{{ option.label }}だけ開いて取得</button>
+          >{{ option.label }}開いて3分ごとに計測</button>
         </p>
         <details>
           <summary>受付だけ開く</summary>
           <p class="presence-reception-durations" role="radiogroup" aria-label="受付時間">
-            <label class="presence-reception-duration">
+            <label
+              v-for="option in durationOptions"
+              :key="option.minutes"
+              class="presence-reception-duration"
+            >
               <input
                 v-model.number="store.reception.durationMinutes"
                 type="radio"
                 name="presence-reception-duration"
-                :value="15"
+                :value="option.minutes"
                 :disabled="store.gasBusy"
               />
-              15分
-            </label>
-            <label class="presence-reception-duration">
-              <input
-                v-model.number="store.reception.durationMinutes"
-                type="radio"
-                name="presence-reception-duration"
-                :value="120"
-                :disabled="store.gasBusy"
-              />
-              2時間（外出時）
+              {{ option.label }}
             </label>
           </p>
           <p>
@@ -133,13 +143,16 @@ onBeforeUnmount(() => {
           </p>
         </details>
       </template>
+      <p v-if="store.stopUnconfirmed && !store.reception.active" class="error">
+        停止が確認できていません。定期計測が続いている可能性があります。
+      </p>
       <p v-if="store.reception.message" class="error">
         {{ store.reception.message }}
       </p>
       <p class="meta">
         <small>
-          受付を開くだけでは位置取得もメール送信もしません。取得は「現在地を取得」で
-          明示依頼した都度だけ、概略位置を1回取得します。
+          受付を開くだけでは位置取得もメール送信もしません。取得を始めると、
+          受付が終わるまで3分ごとに計測します（このページを閉じても続きます）。
         </small>
       </p>
     </div>
@@ -155,7 +168,7 @@ onBeforeUnmount(() => {
       </button>
     </p>
     <p id="presence-mail-note" v-if="!store.locationText || !store.reception.active" class="meta">
-      <small>起動メールを1通送ります。<template v-if="store.requestPreview"> 宛先：{{ store.requestPreview.to }}</template></small>
+      <small>計測のたびに起動メールを1通送ります。<template v-if="store.requestPreview"> 宛先：{{ store.requestPreview.to }}</template></small>
     </p>
     <details v-if="store.reception.active && previewText && !store.locationText">
       <summary>起動メールの内容</summary>
@@ -165,8 +178,8 @@ onBeforeUnmount(() => {
       class="theme-toggle" type="button" @click="store.prepare(false)">下書きを読み込む</button>
     <p class="meta">
       <small>
-        明示依頼の都度、取得時刻と概略位置を presence-events-sheet の
-        owner_location_once に1件記録します。時間切れやエラー時も自動では再送しません。
+        計測のたびに、取得時刻と概略位置を1件記録します。
+        時間切れやエラー時も、その回の再送はしません。
         地名表示には、概略座標のみを国土地理院に送ります。
       </small>
     </p>

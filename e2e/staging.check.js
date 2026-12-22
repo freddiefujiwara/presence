@@ -127,13 +127,17 @@ for (const authMode of ["Google", "magic link"]) {
   });
 }
 
-for (const duration of [null, 15, 120]) {
+for (const duration of [null, 15, 30, 60, 120, 240]) {
   test(`one press requests location once (reception: ${duration ?? "open"})`, async ({ page, baseURL }) => {
     const appOrigin = new URL(baseURL).origin;
     const starts = [];
     const ensures = [];
     let active = duration === null;
-    const open = { code: "open", active: true, expiresAt: "2999-01-01T00:00:00Z" };
+    // Already-open reception is reception-only, so a manual
+    // request can start; ensuring with a duration starts repeat
+    // measuring on GAS instead.
+    const open = { code: "open", active: true, expiresAt: "2999-01-01T00:00:00Z", repeat: false, repeatCode: "off" };
+    const openRepeat = { ...open, repeat: true, repeatCode: "waiting" };
     const draft = { from: "sender@example.invalid", to: "iphone@example.invalid",
       subject: "Synthetic location request", body: "Synthetic one-shot test." };
     let releaseStart;
@@ -151,7 +155,7 @@ for (const duration of [null, 15, 120]) {
         case "presence_reception_ensure":
           ensures.push(body);
           active = true;
-          json = open;
+          json = openRepeat;
           break;
         case "presence_owner_draft": json = { code: "draft", ...draft }; break;
         case "presence_owner_start":
@@ -166,27 +170,48 @@ for (const duration of [null, 15, 120]) {
       }
       return route.fulfill({ json, headers: { "Access-Control-Allow-Origin": appOrigin } });
     });
-    await page.goto("/presence/staging/#share=synthetic-share");
+    if (duration === null) {
+      await page.goto("/presence/staging/#share=synthetic-share");
+    } else {
+      // Repeat measuring is owner-only: sign in as the owner.
+      await page.addInitScript(() => {
+        localStorage.setItem("presence-session-token:staging", "synthetic-owner");
+        localStorage.setItem("presence-session-expires-at:staging", "2999-01-01T00:00:00Z");
+      });
+      await page.goto("/presence/staging/");
+    }
     const readyButton = page.getByRole("button", { name: "現在地を取得", exact: true });
     const button = duration === null ? readyButton : page.getByRole("button", {
-      name: `${duration === 15 ? "15分" : "2時間"}だけ開いて取得`, exact: true,
+      name: `${duration < 60 ? `${duration}分` : `${duration / 60}時間`}開いて3分ごとに計測`, exact: true,
     });
     await expect(button).toBeEnabled();
     await expect(page.getByText(/起動メールを1通送ります。/)).toBeVisible();
     expect(starts).toHaveLength(0);
     try {
       await button.evaluate(el => { el.click(); el.click(); });
-      await expect.poll(() => starts.length).toBe(1);
+      if (duration === null) {
+        await expect.poll(() => starts.length).toBe(1);
+      } else {
+        // GAS sends the first measurement too; the browser only
+        // opens reception with repeat consent and never starts.
+        await expect.poll(() => ensures.length).toBe(1);
+        await expect(page.getByText("3分ごとに計測中です")).toBeVisible();
+        expect(starts).toHaveLength(0);
+      }
       await expect(readyButton).toBeDisabled();
       expect(ensures).toEqual(duration === null ? [] : [
-        { action: "presence_reception_ensure", durationMinutes: duration, share_token: "synthetic-share" },
+        { action: "presence_reception_ensure", durationMinutes: duration, repeat: true, session_token: "synthetic-owner" },
       ]);
       await expect(page.getByRole("dialog")).not.toBeVisible();
-      expect(starts[0]).toEqual({ action: "presence_owner_start", share_token: "synthetic-share", approved: draft });
+      if (duration === null) {
+        expect(starts[0]).toEqual({ action: "presence_owner_start", share_token: "synthetic-share", approved: draft });
+      }
     } finally {
       releaseStart();
     }
-    await expect(page.getByText("概略位置をシートに記録しました")).toBeVisible();
-    expect(starts).toHaveLength(1);
+    if (duration === null) {
+      await expect(page.getByText("概略位置をシートに記録しました")).toBeVisible();
+      expect(starts).toHaveLength(1);
+    }
   });
 }

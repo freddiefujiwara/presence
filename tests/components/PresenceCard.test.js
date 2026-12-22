@@ -14,6 +14,7 @@ const DRAFT = {
 describe("PresenceCard", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
+    usePresenceStore().authMode = "owner";
     localStorage.clear();
     sessionStorage.clear();
     // jsdom does not implement the dialog element's modal methods.
@@ -33,24 +34,25 @@ describe("PresenceCard", () => {
 
   it("shows the checking state with disabled buttons and 15 minutes selected", () => {
     const wrapper = mount(PresenceCard);
-    expect(wrapper.text()).toContain("本人専用 · 概略位置（明示依頼の都度）");
+    expect(wrapper.text()).toContain("本人専用 · 概略位置（受付中は3分ごとに計測）");
     expect(wrapper.text()).toContain("準備を確認中です");
     expect(wrapper.text()).toContain(
       "受付を開くだけでは位置取得もメール送信もしません。",
     );
     expect(wrapper.find("button.presence-request").exists()).toBe(false);
     const buttons = wrapper.findAll("button.presence-one-tap");
-    expect(buttons.map((button) => button.text())).toEqual(["15分だけ開いて取得", "2時間だけ開いて取得"]);
+    expect(buttons.map((button) => button.text())).toEqual(["15分開いて3分ごとに計測", "30分開いて3分ごとに計測", "1時間開いて3分ごとに計測", "2時間開いて3分ごとに計測", "4時間開いて3分ごとに計測"]);
     for (const button of buttons) expect(button.attributes("disabled")).toBeDefined();
     const open = wrapper.get("button.presence-reception-open");
     expect(open.text()).toBe("受付を開く");
     expect(open.attributes("disabled")).toBeDefined();
     const radios = wrapper.findAll('input[type="radio"]');
-    expect(radios).toHaveLength(2);
+    expect(radios).toHaveLength(5);
     expect(radios[0].element.checked).toBe(true);
     expect(radios[1].element.checked).toBe(false);
+    expect(radios[4].element.checked).toBe(false);
     expect(wrapper.text()).toContain("15分");
-    expect(wrapper.text()).toContain("2時間（外出時）");
+    expect(wrapper.text()).toContain("4時間");
   });
 
   it("keeps the separate reception-only option", async () => {
@@ -63,7 +65,7 @@ describe("PresenceCard", () => {
     const open = wrapper.get("button.presence-reception-open");
     expect(open.attributes("disabled")).toBeUndefined();
     // Choosing 2 hours updates the selected duration.
-    await wrapper.findAll('input[type="radio"]')[1].setValue();
+    await wrapper.findAll('input[type="radio"]')[3].setValue();
     expect(store.reception.durationMinutes).toBe(120);
     await open.trigger("click");
     expect(openReception).toHaveBeenCalledTimes(1);
@@ -97,10 +99,10 @@ describe("PresenceCard", () => {
     ).toBeUndefined();
   });
 
-  it.each([[0, 15], [1, 120]])("opens and requests once without a second press (%s)", async (index, minutes) => {
+  it.each([[0, 15], [1, 30], [2, 60], [3, 120], [4, 240]])("opens and requests without a second press (%s)", async (index, minutes) => {
     const store = usePresenceStore();
     store.setCode("not_armed");
-    const open = { code: "open", active: true, expiresAt: "2999-01-01T00:00:00Z" };
+    const open = { code: "open", active: true, expiresAt: "2999-01-01T00:00:00Z", repeat: true, repeatCode: "waiting" };
     const fetchMock = vi.fn(async (_url, options) => {
       const { action } = JSON.parse(options.body);
       if (action === "presence_owner_start") {
@@ -116,13 +118,13 @@ describe("PresenceCard", () => {
     button.element.click();
     await flushPromises();
     const calls = fetchMock.mock.calls.map(([, options]) => JSON.parse(options.body));
+    // GAS sends the first measurement too; the browser only opens.
     expect(calls.map(({ action }) => action)).toEqual([
-      "presence_reception_ensure", "presence_owner_draft",
-      "presence_owner_start", "presence_reception_status",
+      "presence_reception_ensure",
     ]);
     expect(calls[0].durationMinutes).toBe(minutes);
-    expect(calls[2].approved).toEqual(DRAFT);
-    expect(store.code).toBe("send_unknown");
+    expect(calls[0].repeat).toBe(true);
+    expect(store.statusText).toBe("3分ごとに計測中です");
     expect(wrapper.find("button.presence-one-tap").exists()).toBe(false);
   });
 
@@ -151,6 +153,23 @@ describe("PresenceCard", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(store.reception.active).toBe(false);
     expect(store.code).toBe("unavailable");
+  });
+
+  it("shows the same repeat buttons for a share session and stop when unconfirmed", async () => {
+    const store = usePresenceStore();
+    store.authMode = "share";
+    store.setCode("not_armed");
+    const wrapper = mount(PresenceCard);
+    expect(wrapper.findAll("button.presence-one-tap")).toHaveLength(5);
+    expect(wrapper.find("button.presence-reception-open").exists()).toBe(true);
+    expect(wrapper.find("button.presence-reception-close").exists()).toBe(false);
+    store.stopUnconfirmed = true;
+    await flushPromises();
+    const stop = wrapper.get("button.presence-reception-close");
+    expect(stop.text()).toBe("今すぐ停止");
+    const close = vi.spyOn(store, "closeReception").mockResolvedValue();
+    await stop.trigger("click");
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it("shows the remaining time and stops reception at once", async () => {
@@ -238,7 +257,7 @@ describe("PresenceCard", () => {
     await flushPromises();
     expect(store.locationText).toBe("");
     expect(store.code).toBe("not_armed");
-    expect(wrapper.findAll("button.presence-one-tap")).toHaveLength(2);
+    expect(wrapper.findAll("button.presence-one-tap")).toHaveLength(5);
   });
 
   it("clears the location on pagehide and unmount", () => {
@@ -278,7 +297,29 @@ describe("PresenceCard", () => {
     }
   });
 
-  it("disables stopping reception and the dialog while waiting", () => {
+  it("shows a GAS-confirmed halt with the stop button available", () => {
+    const store = usePresenceStore();
+    store.reception.active = true;
+    store.reception.expiresAt = "2999-01-01T00:00:00.000Z";
+    store.reception.remainingSec = 899;
+    store.reception.repeat = true;
+    store.reception.repeatCode = "repeat_halted";
+    store.phase = "state";
+    store.code = "repeat_halted";
+    store.statusText = "定期計測は中断しています";
+    store.detailText =
+      "自動送信は止まっています。停止してからもう一度お試しください。";
+    store.reception.message = store.detailText;
+    const wrapper = mount(PresenceCard);
+    expect(wrapper.text()).toContain("定期計測は中断しています");
+    expect(wrapper.text()).toContain("自動送信は止まっています");
+    expect(wrapper.text()).not.toContain("3分ごとに計測中です");
+    expect(
+      wrapper.get("button.presence-reception-close").attributes("disabled"),
+    ).toBeUndefined();
+  });
+
+  it("keeps stopping reception available while waiting, dialog disabled", () => {
     const store = usePresenceStore();
     store.phase = "waiting";
     store.reception.active = true;
@@ -288,7 +329,7 @@ describe("PresenceCard", () => {
     const wrapper = mount(PresenceCard);
     expect(
       wrapper.get("button.presence-reception-close").attributes("disabled"),
-    ).toBeDefined();
+    ).toBeUndefined();
     const dialogButtons = wrapper.findAll(".presence-dialog-actions button");
     expect(dialogButtons).toHaveLength(2);
     for (const button of dialogButtons) {
@@ -309,7 +350,7 @@ describe("PresenceCard", () => {
     ).toBeDefined();
     expect(
       wrapper.get("button.presence-reception-close").attributes("disabled"),
-    ).toBeDefined();
+    ).toBeUndefined();
   });
 
 });

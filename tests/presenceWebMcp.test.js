@@ -56,7 +56,7 @@ describe("Presence WebMCP", () => {
 
   it("opens an allowed duration without a draft or send; closing changes reception only", async () => {
     const { call, store } = harness();
-    expect((await call("open", { minutes: 60 })).code).toBe("invalid_duration");
+    expect((await call("open", { minutes: 45 })).code).toBe("invalid_duration");
     expect((await call("open", { minutes: 15 })).receptionActive).toBe(true);
     expect((await call("open", { minutes: 120 })).code).toBe("already_open");
     expect(store.openReception).toHaveBeenCalledTimes(1);
@@ -64,6 +64,19 @@ describe("Presence WebMCP", () => {
     expect(store.sendDraft).not.toHaveBeenCalled();
     expect((await call("close")).receptionActive).toBe(false);
     expect(store.closeReception).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports the GAS-confirmed repeat state in status", async () => {
+    const { call, store } = harness({ open: true });
+    store.reception.repeat = true;
+    store.reception.repeatCode = "repeat_halted";
+    store.stopUnconfirmed = true;
+    expect(await call("status")).toMatchObject({
+      receptionActive: true,
+      repeat: true,
+      repeatCode: "repeat_halted",
+      stopUnconfirmed: true,
+    });
   });
 
   it("does not prepare when reception is closed", async () => {

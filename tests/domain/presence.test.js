@@ -40,6 +40,13 @@ describe("presenceStatusText", () => {
       "位置は受信しましたが、シートへの記録を確認できませんでした",
     );
     expect(presenceStatusText("expired")).toBe("返信の期限が切れました");
+    expect(presenceStatusText("repeat_halted")).toBe("定期計測は中断しています");
+    expect(presenceStatusText("repeat_not_started")).toBe(
+      "定期計測は開始できていません",
+    );
+    expect(presenceStatusText("repeat_owner_only")).toBe(
+      "定期計測は本人ログインが必要です",
+    );
   });
 
   it("falls back to unavailable for unknown codes", () => {
@@ -53,6 +60,21 @@ describe("presenceDetailText", () => {
     expect(presenceDetailText("send_unknown")).toBe("自動では再送しません。");
   });
 
+  it("keeps automatic sending stopped when repeat is halted or not started", () => {
+    expect(presenceDetailText("repeat_halted")).toBe(
+      "自動送信は止まっています。停止してからもう一度お試しください。",
+    );
+    expect(presenceDetailText("repeat_not_started")).toBe(
+      "自動送信は止まっています。停止してからもう一度お試しください。",
+    );
+  });
+
+  it("explains repeat is owner-only", () => {
+    expect(presenceDetailText("repeat_owner_only")).toBe(
+      "共有リンクでは受付を開いて1回だけ取得できます。",
+    );
+  });
+
   it("explains the disabled state", () => {
     expect(presenceDetailText("disabled")).toBe(
       "現在、メール送信も位置取得も行いません。",
@@ -61,16 +83,16 @@ describe("presenceDetailText", () => {
 
   it("asks to open reception otherwise", () => {
     expect(presenceDetailText("not_armed")).toBe(
-      "受付を開くと、明示依頼の都度だけ概略位置を1回取得できます。",
+      "受付を開いて取得を始めると、受付が終わるまで3分ごとに計測します。",
     );
     expect(presenceDetailText("busy")).toBe(
-      "受付を開くと、明示依頼の都度だけ概略位置を1回取得できます。",
+      "受付を開いて取得を始めると、受付が終わるまで3分ごとに計測します。",
     );
   });
 
   it("states the explicit-request rule as the default detail", () => {
     expect(DEFAULT_DETAIL).toBe(
-      "受付を開いている間、明示依頼の都度だけ概略位置と取得時刻を表示します。",
+      "受付を開いている間、3分ごとに概略位置を計測して記録します。",
     );
   });
 });
@@ -182,8 +204,8 @@ describe("isPast", () => {
 });
 
 describe("reception durations", () => {
-  it("offers 15 minutes by default and 2 hours when out", () => {
-    expect(RECEPTION_DURATIONS).toEqual([15, 120]);
+  it("offers 15/30/60 minutes and 2/4 hours, 15 by default", () => {
+    expect(RECEPTION_DURATIONS).toEqual([15, 30, 60, 120, 240]);
     expect(DEFAULT_RECEPTION_DURATION).toBe(15);
   });
 });
