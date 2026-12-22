@@ -133,7 +133,7 @@ for (const duration of [null, 15, 30, 60, 120, 240]) {
     const starts = [];
     const ensures = [];
     let active = duration === null;
-    const open = { code: "open", active: true, expiresAt: "2999-01-01T00:00:00Z" };
+    const open = { code: "open", active: true, expiresAt: "2999-01-01T00:00:00Z", repeat: true, repeatCode: "waiting" };
     const draft = { from: "sender@example.invalid", to: "iphone@example.invalid",
       subject: "Synthetic location request", body: "Synthetic one-shot test." };
     let releaseStart;
