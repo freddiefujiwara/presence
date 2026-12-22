@@ -155,12 +155,12 @@ describe("PresenceCard", () => {
     expect(store.code).toBe("unavailable");
   });
 
-  it("hides repeat buttons for a share session and shows stop when unconfirmed", async () => {
+  it("shows the same repeat buttons for a share session and stop when unconfirmed", async () => {
     const store = usePresenceStore();
     store.authMode = "share";
     store.setCode("not_armed");
     const wrapper = mount(PresenceCard);
-    expect(wrapper.findAll("button.presence-one-tap")).toHaveLength(0);
+    expect(wrapper.findAll("button.presence-one-tap")).toHaveLength(5);
     expect(wrapper.find("button.presence-reception-open").exists()).toBe(true);
     expect(wrapper.find("button.presence-reception-close").exists()).toBe(false);
     store.stopUnconfirmed = true;

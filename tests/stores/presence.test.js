@@ -1754,11 +1754,15 @@ describe("presence store", () => {
     });
 
     it("never starts repeat measuring from a share session", async () => {
-      const fetchMock = mockFetch(jsonResponse(openResponse()));
+      const fetchMock = mockFetch(
+        jsonResponse({ code: "repeat_owner_only" }),
+      );
       const store = signInOwner();
       store.authMode = "share";
       await store.requestLocationWithReception(15);
-      expect(fetchMock).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(store.reception.active).toBe(false);
+      expect(store.repeatMeasure).toBe(false);
       expect(store.code).toBe("repeat_owner_only");
       expect(store.statusText).toBe("定期計測は本人ログインが必要です");
     });

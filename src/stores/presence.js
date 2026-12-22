@@ -891,18 +891,9 @@ export const usePresenceStore = defineStore("presence", {
      * Never fall back to a replacing open or send after an uncertain response.
      */
     async requestLocationWithReception(durationMinutes) {
-      // Repeat measuring is the owner's own operation; a share
-      // (magic-link) session can only open reception and request
-      // one location. GAS enforces the same separation.
-      if (this.authMode !== "owner") {
-        this.phase = "state";
-        this.code = "repeat_owner_only";
-        this.statusText = "定期計測は本人ログインが必要です";
-        this.detailText =
-          "共有リンクでは受付を開いて1回だけ取得できます。";
-        this.reception.message = this.detailText;
-        return;
-      }
+      // Same screen and operation for owner and share sessions;
+      // GAS alone decides: repeat measuring starts only for the
+      // owner session, a share session gets repeat_owner_only.
       if (this.gasBusy || this.draft || this.reception.active) return;
       this.clearLocation();
       const code = await this.openReception(durationMinutes, "presence_reception_ensure", true);

@@ -102,7 +102,7 @@ onBeforeUnmount(() => {
             今すぐ停止
           </button>
         </p>
-        <p v-if="store.authMode === 'owner'" class="presence-reception-durations">
+        <p class="presence-reception-durations">
           <button
             v-for="option in durationOptions"
             :key="option.minutes"
