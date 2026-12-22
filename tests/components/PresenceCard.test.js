@@ -14,6 +14,7 @@ const DRAFT = {
 describe("PresenceCard", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
+    usePresenceStore().authMode = "owner";
     localStorage.clear();
     sessionStorage.clear();
     // jsdom does not implement the dialog element's modal methods.
@@ -152,6 +153,23 @@ describe("PresenceCard", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(store.reception.active).toBe(false);
     expect(store.code).toBe("unavailable");
+  });
+
+  it("hides repeat buttons for a share session and shows stop when unconfirmed", async () => {
+    const store = usePresenceStore();
+    store.authMode = "share";
+    store.setCode("not_armed");
+    const wrapper = mount(PresenceCard);
+    expect(wrapper.findAll("button.presence-one-tap")).toHaveLength(0);
+    expect(wrapper.find("button.presence-reception-open").exists()).toBe(true);
+    expect(wrapper.find("button.presence-reception-close").exists()).toBe(false);
+    store.stopUnconfirmed = true;
+    await flushPromises();
+    const stop = wrapper.get("button.presence-reception-close");
+    expect(stop.text()).toBe("今すぐ停止");
+    const close = vi.spyOn(store, "closeReception").mockResolvedValue();
+    await stop.trigger("click");
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it("shows the remaining time and stops reception at once", async () => {

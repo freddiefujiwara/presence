@@ -92,7 +92,17 @@ onBeforeUnmount(() => {
         </p>
       </template>
       <template v-else>
-        <p class="presence-reception-durations">
+        <p v-if="store.stopUnconfirmed">
+          <button
+            class="theme-toggle presence-reception-close"
+            type="button"
+            :disabled="store.reception.busy"
+            @click="store.closeReception()"
+          >
+            今すぐ停止
+          </button>
+        </p>
+        <p v-if="store.authMode === 'owner'" class="presence-reception-durations">
           <button
             v-for="option in durationOptions"
             :key="option.minutes"

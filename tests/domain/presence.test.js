@@ -44,6 +44,9 @@ describe("presenceStatusText", () => {
     expect(presenceStatusText("repeat_not_started")).toBe(
       "定期計測は開始できていません",
     );
+    expect(presenceStatusText("repeat_owner_only")).toBe(
+      "定期計測は本人ログインが必要です",
+    );
   });
 
   it("falls back to unavailable for unknown codes", () => {
@@ -63,6 +66,12 @@ describe("presenceDetailText", () => {
     );
     expect(presenceDetailText("repeat_not_started")).toBe(
       "自動送信は止まっています。停止してからもう一度お試しください。",
+    );
+  });
+
+  it("explains repeat is owner-only", () => {
+    expect(presenceDetailText("repeat_owner_only")).toBe(
+      "共有リンクでは受付を開いて1回だけ取得できます。",
     );
   });
 

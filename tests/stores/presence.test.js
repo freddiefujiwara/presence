@@ -1734,6 +1734,35 @@ describe("presence store", () => {
       },
     );
 
+    it("can stop after an unconfirmed start even while inactive", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW));
+      const fetchMock = mockFetch(
+        new Error("offline"),
+        jsonResponse(CLOSED),
+      );
+      const store = signInOwner();
+      await store.requestLocationWithReception(15);
+      expect(store.reception.active).toBe(false);
+      expect(store.stopUnconfirmed).toBe(true);
+      await store.closeReception();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body).action)
+        .toBe("presence_reception_close");
+      expect(store.stopUnconfirmed).toBe(false);
+      expect(store.statusText).toBe("受付を開いてください");
+    });
+
+    it("never starts repeat measuring from a share session", async () => {
+      const fetchMock = mockFetch(jsonResponse(openResponse()));
+      const store = signInOwner();
+      store.authMode = "share";
+      await store.requestLocationWithReception(15);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(store.code).toBe("repeat_owner_only");
+      expect(store.statusText).toBe("定期計測は本人ログインが必要です");
+    });
+
     it("does not show measuring when reception opens without repeat", async () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date(NOW));

@@ -753,7 +753,11 @@ export const usePresenceStore = defineStore("presence", {
     },
     /** Stop reception at once; an unconfirmed stop keeps it open. */
     async closeReception() {
-      if (this.reception.busy || !this.reception.active) {
+      // An unconfirmed start/stop must always be stoppable, even
+      // when this page never saw reception as active: GAS may
+      // have opened it and started measuring.
+      if (this.reception.busy ||
+          (!this.reception.active && !this.stopUnconfirmed)) {
         return;
       }
       // Stopping must work while a measurement is pending too:
@@ -887,6 +891,18 @@ export const usePresenceStore = defineStore("presence", {
      * Never fall back to a replacing open or send after an uncertain response.
      */
     async requestLocationWithReception(durationMinutes) {
+      // Repeat measuring is the owner's own operation; a share
+      // (magic-link) session can only open reception and request
+      // one location. GAS enforces the same separation.
+      if (this.authMode !== "owner") {
+        this.phase = "state";
+        this.code = "repeat_owner_only";
+        this.statusText = "定期計測は本人ログインが必要です";
+        this.detailText =
+          "共有リンクでは受付を開いて1回だけ取得できます。";
+        this.reception.message = this.detailText;
+        return;
+      }
       if (this.gasBusy || this.draft || this.reception.active) return;
       this.clearLocation();
       const code = await this.openReception(durationMinutes, "presence_reception_ensure", true);
@@ -903,7 +919,7 @@ export const usePresenceStore = defineStore("presence", {
           this.code = code;
           this.statusText = "計測の開始を確認できませんでした";
           this.detailText =
-            "定期計測が始まっている可能性があります。もう一度押して状態を確認してください。";
+            "定期計測が始まっている可能性があります。今すぐ停止するか、もう一度押して状態を確認してください。";
           this.reception.message = this.detailText;
         }
         return;
