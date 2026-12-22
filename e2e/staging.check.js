@@ -127,7 +127,7 @@ for (const authMode of ["Google", "magic link"]) {
   });
 }
 
-for (const duration of [null, 15, 120]) {
+for (const duration of [null, 15, 30, 60, 120, 240]) {
   test(`one press requests location once (reception: ${duration ?? "open"})`, async ({ page, baseURL }) => {
     const appOrigin = new URL(baseURL).origin;
     const starts = [];
@@ -169,7 +169,7 @@ for (const duration of [null, 15, 120]) {
     await page.goto("/presence/staging/#share=synthetic-share");
     const readyButton = page.getByRole("button", { name: "現在地を取得", exact: true });
     const button = duration === null ? readyButton : page.getByRole("button", {
-      name: `${duration === 15 ? "15分" : "2時間"}だけ開いて取得`, exact: true,
+      name: `${duration < 60 ? `${duration}分` : `${duration / 60}時間`}だけ開いて取得`, exact: true,
     });
     await expect(button).toBeEnabled();
     await expect(page.getByText(/起動メールを1通送ります。/)).toBeVisible();

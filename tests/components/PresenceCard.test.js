@@ -33,24 +33,25 @@ describe("PresenceCard", () => {
 
   it("shows the checking state with disabled buttons and 15 minutes selected", () => {
     const wrapper = mount(PresenceCard);
-    expect(wrapper.text()).toContain("本人専用 · 概略位置（明示依頼の都度）");
+    expect(wrapper.text()).toContain("本人専用 · 概略位置（受付中は3分ごとに計測）");
     expect(wrapper.text()).toContain("準備を確認中です");
     expect(wrapper.text()).toContain(
       "受付を開くだけでは位置取得もメール送信もしません。",
     );
     expect(wrapper.find("button.presence-request").exists()).toBe(false);
     const buttons = wrapper.findAll("button.presence-one-tap");
-    expect(buttons.map((button) => button.text())).toEqual(["15分だけ開いて取得", "2時間だけ開いて取得"]);
+    expect(buttons.map((button) => button.text())).toEqual(["15分だけ開いて取得", "30分だけ開いて取得", "1時間だけ開いて取得", "2時間だけ開いて取得", "4時間だけ開いて取得"]);
     for (const button of buttons) expect(button.attributes("disabled")).toBeDefined();
     const open = wrapper.get("button.presence-reception-open");
     expect(open.text()).toBe("受付を開く");
     expect(open.attributes("disabled")).toBeDefined();
     const radios = wrapper.findAll('input[type="radio"]');
-    expect(radios).toHaveLength(2);
+    expect(radios).toHaveLength(5);
     expect(radios[0].element.checked).toBe(true);
     expect(radios[1].element.checked).toBe(false);
+    expect(radios[4].element.checked).toBe(false);
     expect(wrapper.text()).toContain("15分");
-    expect(wrapper.text()).toContain("2時間（外出時）");
+    expect(wrapper.text()).toContain("4時間");
   });
 
   it("keeps the separate reception-only option", async () => {
@@ -63,7 +64,7 @@ describe("PresenceCard", () => {
     const open = wrapper.get("button.presence-reception-open");
     expect(open.attributes("disabled")).toBeUndefined();
     // Choosing 2 hours updates the selected duration.
-    await wrapper.findAll('input[type="radio"]')[1].setValue();
+    await wrapper.findAll('input[type="radio"]')[3].setValue();
     expect(store.reception.durationMinutes).toBe(120);
     await open.trigger("click");
     expect(openReception).toHaveBeenCalledTimes(1);
@@ -97,7 +98,7 @@ describe("PresenceCard", () => {
     ).toBeUndefined();
   });
 
-  it.each([[0, 15], [1, 120]])("opens and requests once without a second press (%s)", async (index, minutes) => {
+  it.each([[0, 15], [1, 30], [2, 60], [3, 120], [4, 240]])("opens and requests without a second press (%s)", async (index, minutes) => {
     const store = usePresenceStore();
     store.setCode("not_armed");
     const open = { code: "open", active: true, expiresAt: "2999-01-01T00:00:00Z" };
@@ -238,7 +239,7 @@ describe("PresenceCard", () => {
     await flushPromises();
     expect(store.locationText).toBe("");
     expect(store.code).toBe("not_armed");
-    expect(wrapper.findAll("button.presence-one-tap")).toHaveLength(2);
+    expect(wrapper.findAll("button.presence-one-tap")).toHaveLength(5);
   });
 
   it("clears the location on pagehide and unmount", () => {

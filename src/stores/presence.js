@@ -10,6 +10,7 @@ import {
   isOpenReception,
   isPast,
   isReceivedLocation,
+  MEASURE_INTERVAL_MS,
   presenceButtonDisabled,
   presenceDetailText,
   presenceStatusText,
@@ -103,9 +104,10 @@ export const usePresenceStore = defineStore("presence", {
     historyPlacesAccess: "",
     loginError: "",
     issuedShare: null,
-    // Reception opened on this page (15 minutes by default, or
-    // 2 hours when out). Opening it alone fetches no location and
-    // sends no mail; each explicit request fetches once.
+    // Reception opened on this page (15/30/60 minutes or 2/4
+    // hours). Opening it alone fetches no location and sends no
+    // mail; once a measurement is requested it repeats every
+    // 3 minutes while reception stays open.
     reception: {
       active: false,
       expiresAt: "",
@@ -116,6 +118,8 @@ export const usePresenceStore = defineStore("presence", {
       busy: false,
     },
     receptionTimer: null,
+    repeatMeasure: false,
+    repeatTimer: null,
     // Explicit location request state.
     phase: "checking",
     // True while prepare() is talking to GAS (reception status or
@@ -418,6 +422,7 @@ export const usePresenceStore = defineStore("presence", {
     /** Forget reception locally and stop its countdown (logout etc.). */
     resetReception() {
       this.requestPreview = null;
+      this.stopRepeatMeasure();
       this.stopReceptionTimer();
       this.reception = {
         active: false,
@@ -460,6 +465,7 @@ export const usePresenceStore = defineStore("presence", {
       this.reception.remainingSec = 0;
       this.reception.code = "closed";
       this.reception.message = "";
+      this.stopRepeatMeasure();
       this.stopReceptionTimer();
       this.alignClosedStatus("closed");
     },
@@ -504,6 +510,7 @@ export const usePresenceStore = defineStore("presence", {
       this.reception.code = code;
       this.reception.message =
         code === "closed" ? "" : presenceStatusText(code);
+      this.stopRepeatMeasure();
       this.stopReceptionTimer();
       return code;
     },
@@ -680,12 +687,14 @@ export const usePresenceStore = defineStore("presence", {
       this.requestPreview = preview;
       if (showDraft) this.draft = preview;
     },
-    /** One press with a duration also authorizes one wake email.
-     * The server preserves any reception opened meanwhile by another client.
+    /** One press with a duration opens reception and starts
+     * measuring every 3 minutes until reception ends. The server
+     * preserves any reception opened meanwhile by another client.
      * Never fall back to a replacing open or send after an uncertain response.
      */
     async requestLocationWithReception(durationMinutes) {
       if (this.gasBusy || this.draft || this.reception.active) return;
+      this.repeatMeasure = true;
       this.clearLocation();
       const code = await this.openReception(durationMinutes, "presence_reception_ensure");
       if (code !== "open") return;
@@ -696,9 +705,40 @@ export const usePresenceStore = defineStore("presence", {
     // draft. WebMCP continues to use its separate draft/confirmation path.
     async requestLocationOnce() {
       if (this.gasBusy || this.draft || !this.requestPreview || !this.reception.active) return;
+      // A manual measurement while reception is open also starts
+      // the 3-minute repeat until reception ends.
+      this.repeatMeasure = true;
       const approved = this.requestPreview;
       this.requestPreview = null;
+      const startedAt = Date.now();
       await this.sendDraft(approved);
+      this.scheduleRepeatMeasure(startedAt);
+    },
+    /** Stop the 3-minute repeat (close, expiry, sign-out, unmount). */
+    stopRepeatMeasure() {
+      this.repeatMeasure = false;
+      if (this.repeatTimer) {
+        clearTimeout(this.repeatTimer);
+        this.repeatTimer = null;
+      }
+    },
+    /**
+     * Schedule the next measurement 3 minutes after the previous
+     * one started, as long as reception will still be open then.
+     * The page must stay open; closing it stops the repeat.
+     */
+    scheduleRepeatMeasure(startedAt) {
+      if (!this.repeatMeasure || !this.reception.active) return;
+      const nextAt = startedAt + MEASURE_INTERVAL_MS;
+      if (Date.parse(this.reception.expiresAt) <= nextAt) return;
+      if (this.repeatTimer) clearTimeout(this.repeatTimer);
+      this.repeatTimer = setTimeout(async () => {
+        this.repeatTimer = null;
+        if (!this.repeatMeasure || !this.reception.active || this.gasBusy || this.draft) return;
+        this.clearLocation();
+        await this.prepare(false, "open");
+        await this.requestLocationOnce();
+      }, Math.max(0, nextAt - Date.now()));
     },
     /**
      * The request button: clear a shown location (then re-check

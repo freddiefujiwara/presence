@@ -72,6 +72,7 @@ describe("presence store", () => {
 
   afterEach(() => {
     usePresenceStore().stopReceptionTimer();
+    usePresenceStore().stopRepeatMeasure();
     vi.unstubAllGlobals();
     vi.useRealTimers();
   });
@@ -436,7 +437,7 @@ describe("presence store", () => {
       expect(store.code).toBe("not_armed");
       expect(store.statusText).toBe("受付を開いてください");
       expect(store.detailText).toBe(
-        "受付を開くと、明示依頼の都度だけ概略位置を1回取得できます。",
+        "受付を開いて取得を始めると、受付が終わるまで3分ごとに計測します。",
       );
       expect(store.reception.active).toBe(false);
       // The button must not look tappable while reception is closed.
@@ -611,6 +612,74 @@ describe("presence store", () => {
       store.draft = { ...DRAFT };
       await store.requestLocationOnce();
       expect(mock).not.toHaveBeenCalled();
+    });
+
+    it("repeats every 3 minutes while reception stays open, and stops on close", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-12-21T05:00:00.000Z"));
+      const store = signInOwner();
+      store.reception.active = true;
+      store.reception.expiresAt = "2026-12-21T05:15:00.000Z";
+      store.requestPreview = { ...DRAFT };
+      const open = jsonResponse({
+        code: "open", active: true,
+        expiresAt: "2026-12-21T05:15:00.000Z", remainingSec: 900,
+      });
+      const fetchMock = mockFetch(
+        jsonResponse({ code: "expired" }), open,
+        jsonResponse({ code: "draft", ...DRAFT }),
+        jsonResponse({ code: "expired" }), open,
+      );
+      await store.requestLocationOnce();
+      const starts = () => fetchMock.mock.calls.filter(([, o]) =>
+        JSON.parse(o.body).action === "presence_owner_start").length;
+      expect(starts()).toBe(1);
+      await vi.advanceTimersByTimeAsync(179_000);
+      expect(starts()).toBe(1);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(starts()).toBe(2);
+      store.stopRepeatMeasure();
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(starts()).toBe(2);
+    });
+
+    it("does not schedule a repeat past the reception expiry", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-12-21T05:00:00.000Z"));
+      const store = signInOwner();
+      store.reception.active = true;
+      store.reception.expiresAt = "2026-12-21T05:02:00.000Z";
+      store.requestPreview = { ...DRAFT };
+      mockFetch(
+        jsonResponse({ code: "expired" }),
+        jsonResponse({
+          code: "open", active: true,
+          expiresAt: "2026-12-21T05:02:00.000Z", remainingSec: 120,
+        }),
+      );
+      await store.requestLocationOnce();
+      expect(store.repeatTimer).toBeNull();
+    });
+
+    it("scheduleRepeatMeasure guards: off, closed, replace, and busy at fire time", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-12-21T05:00:00.000Z"));
+      const store = signInOwner();
+      store.scheduleRepeatMeasure(Date.now());
+      expect(store.repeatTimer).toBeNull();
+      store.repeatMeasure = true;
+      store.scheduleRepeatMeasure(Date.now());
+      expect(store.repeatTimer).toBeNull();
+      store.reception.active = true;
+      store.reception.expiresAt = "2026-12-21T05:15:00.000Z";
+      store.scheduleRepeatMeasure(Date.now());
+      const first = store.repeatTimer;
+      expect(first).not.toBeNull();
+      store.scheduleRepeatMeasure(Date.now());
+      expect(store.repeatTimer).not.toBe(first);
+      store.draft = { ...DRAFT };
+      await vi.advanceTimersByTimeAsync(180_000);
+      expect(store.repeatTimer).toBeNull();
     });
   });
 

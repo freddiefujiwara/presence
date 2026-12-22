@@ -56,7 +56,7 @@ describe("Presence WebMCP", () => {
 
   it("opens an allowed duration without a draft or send; closing changes reception only", async () => {
     const { call, store } = harness();
-    expect((await call("open", { minutes: 60 })).code).toBe("invalid_duration");
+    expect((await call("open", { minutes: 45 })).code).toBe("invalid_duration");
     expect((await call("open", { minutes: 15 })).receptionActive).toBe(true);
     expect((await call("open", { minutes: 120 })).code).toBe("already_open");
     expect(store.openReception).toHaveBeenCalledTimes(1);

@@ -73,15 +73,15 @@ export function presenceTools(store, scope = globalThis, isCurrent = () => true)
   return [
     tool("presence_status", "Read current reception and request state, without coordinates.",
       emptySchema, () => status(store), readOnly),
-    tool("presence_open", "Open reception for 15 or 120 minutes only on explicit request. Does not send mail or acquire location.",
+    tool("presence_open", "Open reception for 15, 30, 60, 120 or 240 minutes only on explicit request. Does not send mail or acquire location.",
       {
         type: "object",
-        properties: { minutes: { type: "integer", enum: [15, 120] } },
+        properties: { minutes: { type: "integer", enum: [15, 30, 60, 120, 240] } },
         required: ["minutes"],
         additionalProperties: false,
       },
       async ({ minutes }) => {
-        if (minutes !== 15 && minutes !== 120) return error("invalid_duration");
+        if (![15, 30, 60, 120, 240].includes(minutes)) return error("invalid_duration");
         if (store.gasBusy || store.draft || store.phase === "checking") return error("busy");
         if (receptionOpen(store, now)) return error("already_open");
         store.reception.durationMinutes = minutes;

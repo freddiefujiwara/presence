@@ -61,16 +61,16 @@ describe("presenceDetailText", () => {
 
   it("asks to open reception otherwise", () => {
     expect(presenceDetailText("not_armed")).toBe(
-      "受付を開くと、明示依頼の都度だけ概略位置を1回取得できます。",
+      "受付を開いて取得を始めると、受付が終わるまで3分ごとに計測します。",
     );
     expect(presenceDetailText("busy")).toBe(
-      "受付を開くと、明示依頼の都度だけ概略位置を1回取得できます。",
+      "受付を開いて取得を始めると、受付が終わるまで3分ごとに計測します。",
     );
   });
 
   it("states the explicit-request rule as the default detail", () => {
     expect(DEFAULT_DETAIL).toBe(
-      "受付を開いている間、明示依頼の都度だけ概略位置と取得時刻を表示します。",
+      "受付を開いている間、3分ごとに概略位置を計測して記録します。",
     );
   });
 });
@@ -182,8 +182,8 @@ describe("isPast", () => {
 });
 
 describe("reception durations", () => {
-  it("offers 15 minutes by default and 2 hours when out", () => {
-    expect(RECEPTION_DURATIONS).toEqual([15, 120]);
+  it("offers 15/30/60 minutes and 2/4 hours, 15 by default", () => {
+    expect(RECEPTION_DURATIONS).toEqual([15, 30, 60, 120, 240]);
     expect(DEFAULT_RECEPTION_DURATION).toBe(15);
   });
 });

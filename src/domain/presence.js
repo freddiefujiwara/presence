@@ -1,9 +1,9 @@
 /**
  * Wording and validation for the owner-only location reception.
- * Reception is opened on this page for 15 minutes (default) or
- * 2 hours; opening it alone neither fetches a location nor sends
- * mail. A coarse location is fetched once per explicit request
- * while reception is open.
+ * Reception is opened on this page for 15/30/60 minutes or
+ * 2/4 hours; opening it alone neither fetches a location nor sends
+ * mail. Once a measurement is requested, it repeats every
+ * 3 minutes while reception stays open.
  */
 
 export const PRESENCE_MESSAGES = {
@@ -23,10 +23,12 @@ export const PRESENCE_MESSAGES = {
 };
 
 export const DEFAULT_DETAIL =
-  "受付を開いている間、明示依頼の都度だけ概略位置と取得時刻を表示します。";
+  "受付を開いている間、3分ごとに概略位置を計測して記録します。";
 
 /** Reception durations the owner can choose, in minutes. */
-export const RECEPTION_DURATIONS = [15, 120];
+export const RECEPTION_DURATIONS = [15, 30, 60, 120, 240];
+/** Interval between repeated measurements while reception is open. */
+export const MEASURE_INTERVAL_MS = 3 * 60 * 1000;
 export const DEFAULT_RECEPTION_DURATION = 15;
 
 /** Status line for a result code; unknown codes read as unavailable. */
@@ -42,7 +44,7 @@ export function presenceDetailText(code) {
   if (code === "disabled") {
     return "現在、メール送信も位置取得も行いません。";
   }
-  return "受付を開くと、明示依頼の都度だけ概略位置を1回取得できます。";
+  return "受付を開いて取得を始めると、受付が終わるまで3分ごとに計測します。";
 }
 
 /**
