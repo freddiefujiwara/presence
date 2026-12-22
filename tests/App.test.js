@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import App from "../src/App.vue";
+import { clearLookupCache } from "../src/domain/resultMap";
 import {
   SESSION_EXPIRES_STORAGE_KEY,
   SESSION_TOKEN_STORAGE_KEY,
@@ -26,6 +27,7 @@ function mockDraftFetch() {
 
 describe("App", () => {
   beforeEach(() => {
+    clearLookupCache();
     setActivePinia(createPinia());
     vi.stubEnv("BASE_URL", "/presence/");
     localStorage.clear();
@@ -201,7 +203,7 @@ describe('/presence/list', () => {
     expect(wrapper.get('tbody').text()).toContain('2026/01/01 10:00:00');
     expect(wrapper.get('tbody').text()).toContain('office');
     expect(wrapper.get('tbody').text()).toContain('recorded time');
-    expect(wrapper.findAll('tbody tr')[0].findAll('td').map((cell) => cell.text()).slice(4, 6)).toEqual(['0', '12.34']);
+    expect(wrapper.findAll('tbody tr')[0].findAll('td').map((cell) => cell.text()).slice(5, 7)).toEqual(['0', '12.34']);
     const nav = wrapper.get('header nav');
     expect(nav.get('a[href="/presence/"]').text()).toBe('受付');
     expect(nav.get('[aria-current="page"]').text()).toBe('イベント履歴');
@@ -285,7 +287,7 @@ describe('/presence/list', () => {
     }
   });
 
-  it('looks up only the selected unresolved iPhone history row', async () => {
+  it('shows addresses for all history rows, deduplicated by coarse point', async () => {
     setOwner();
     const events = [
       { place: 'iphone', timestamp: '2026-01-01T01:00:00Z', latitude: 35.681432, longitude: 139.767123 },
@@ -295,47 +297,46 @@ describe('/presence/list', () => {
       { place: 'iphone', timestamp: '2026-01-01T04:00:00Z', latitude: 43.060, longitude: 141.350,
         coordinateSource: 'preset' },
     ];
-    const fetchMock = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ events, placesAccess: 'allowed' }) })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ results: { muniCd: '13101', lv01Nm: '丸の内一丁目' } }) })
-      .mockResolvedValueOnce({ ok: true, text: async () => `GSI.MUNI_ARRAY["13101"] = '13,東京都,13101,千代田区';` });
+    const fetchMock = vi.fn(async (url) => String(url).includes('LonLatToAddress')
+      ? { ok: true, json: async () => ({ results: { muniCd: '13101', lv01Nm: '丸の内一丁目' } }) }
+      : String(url).includes('muni.js')
+        ? { ok: true, text: async () => `GSI.MUNI_ARRAY["13101"] = '13,東京都,13101,千代田区';` }
+        : { ok: true, json: async () => ({ events, placesAccess: 'allowed' }) });
     vi.stubGlobal('fetch', fetchMock);
     const wrapper = mount(App);
     await flushPromises();
     const rows = wrapper.findAll('tbody tr');
-    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(rows[2].text()).toContain('登録済み地点');
-    expect(wrapper.findAll('tbody button').filter(btn => btn.text() === '地名を表示')).toHaveLength(2);
-    await rows[0].get('td:nth-child(3) button').trigger('click');
-    await flushPromises();
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(new URL(fetchMock.mock.calls[1][0]).searchParams.toString()).toBe('lat=35.681&lon=139.767');
-    expect(fetchMock.mock.calls[1][1]).toMatchObject({ credentials: 'omit', referrerPolicy: 'no-referrer' });
-    expect(rows[0].text()).toContain('東京都千代田区丸の内一丁目');
-    expect(rows[1].text()).toContain('地名を表示');
+    expect(wrapper.text()).not.toContain('地名を表示');
+    // 3 unique coarse points (rows 3 and 4 share one) + 1 catalog fetch.
+    const gsiCalls = fetchMock.mock.calls.filter(([url]) => String(url).includes('gsi.go.jp'));
+    expect(gsiCalls).toHaveLength(4);
+    expect(new URL(gsiCalls[0][0]).searchParams.toString()).toBe('lat=35.681&lon=139.767');
+    expect(gsiCalls[0][1]).toMatchObject({ credentials: 'omit', referrerPolicy: 'no-referrer' });
+    expect(rows[0].get('td:nth-child(4)').text()).toBe('東京都千代田区丸の内一丁目');
+    expect(rows[1].get('td:nth-child(4)').text()).toBe('東京都千代田区丸の内一丁目');
     wrapper.unmount();
   });
 
-  it('looks up only an already-visible iPhone coordinate in magic-link history', async () => {
+  it('shows addresses automatically in magic-link history', async () => {
     window.history.replaceState(null, '', '/presence/list/#share=dummy-share');
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ events: [
-        { place: 'iphone', timestamp: '2026-01-01T01:00:00Z', latitude: 35.681432, longitude: 139.767123 },
-        { place: 'iphone', timestamp: '2026-01-01T02:00:00Z' },
-      ] }) })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ results: { muniCd: '13101', lv01Nm: '丸の内一丁目' } }) })
-      .mockResolvedValueOnce({ ok: true, text: async () => `GSI.MUNI_ARRAY["13101"] = '13,東京都,13101,千代田区';` });
+    const fetchMock = vi.fn(async (url) => String(url).includes('LonLatToAddress')
+      ? { ok: true, json: async () => ({ results: { muniCd: '13101', lv01Nm: '丸の内一丁目' } }) }
+      : String(url).includes('muni.js')
+        ? { ok: true, text: async () => `GSI.MUNI_ARRAY["13101"] = '13,東京都,13101,千代田区';` }
+        : { ok: true, json: async () => ({ events: [
+          { place: 'iphone', timestamp: '2026-01-01T01:00:00Z', latitude: 35.681432, longitude: 139.767123 },
+          { place: 'iphone', timestamp: '2026-01-01T02:00:00Z' },
+        ] }) });
     vi.stubGlobal('fetch', fetchMock);
     const wrapper = mount(App);
     await flushPromises();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(wrapper.find('form').exists()).toBe(false);
-    const buttons = wrapper.findAll('tbody button');
-    expect(buttons.map(button => button.text())).toEqual(['地名を表示']);
-    await buttons[0].trigger('click');
-    await flushPromises();
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(new URL(fetchMock.mock.calls[1][0]).searchParams.toString()).toBe('lat=35.681&lon=139.767');
-    expect(fetchMock.mock.calls[1][1]).toMatchObject({ credentials: 'omit', referrerPolicy: 'no-referrer' });
+    expect(wrapper.findAll('tbody button')).toHaveLength(0);
+    const gsiCalls = fetchMock.mock.calls.filter(([url]) => String(url).includes('gsi.go.jp'));
+    expect(gsiCalls).toHaveLength(2);
+    expect(new URL(gsiCalls[0][0]).searchParams.toString()).toBe('lat=35.681&lon=139.767');
+    expect(gsiCalls[0][1]).toMatchObject({ credentials: 'omit', referrerPolicy: 'no-referrer' });
     expect(wrapper.get('tbody').text()).toContain('丸の内一丁目');
     expect(wrapper.text()).not.toContain('この地点を使う');
     wrapper.unmount();
@@ -366,7 +367,8 @@ describe('/presence/list', () => {
       await wrapper.get('form input').setValue('別の名前');
       await wrapper.get('form').trigger('submit');
       await flushPromises();
-      expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+      const registerCall = fetchMock.mock.calls.find(([, options]) => options?.body?.includes('presence_owner_register_place'));
+      expect(JSON.parse(registerCall[1].body)).toEqual({
         action: 'presence_owner_register_place', share_token: 'dummy-share', name: '別の名前',
         latitude: 35.681, longitude: 139.767,
       });

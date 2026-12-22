@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { usePresenceStore } from "@/stores/presence";
 import { registerHistoryTools } from "@/webmcp";
-import { coarseMapPoint, lookupPlace } from "@/domain/resultMap";
+import { clearLookupCache, coarseMapPoint, lookupPlace } from "@/domain/resultMap";
 
 const presence = usePresenceStore();
 const events = ref(null);
@@ -34,41 +34,67 @@ function mapsUrl(event) {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${event.latitude},${event.longitude}`)}`;
 }
 
-function pendingPlacePoint(event) {
-  if (!canLookUpPlace.value || event.resolvedPlace?.name || event.coordinateSource === "preset" ||
-      event.place !== "iphone") return null;
+function placeName(event) {
+  return event.resolvedPlace?.name || event.place;
+}
+
+function addressPoint(event) {
+  if (!canLookUpPlace.value || event.resolvedPlace?.source === "gsi") return null;
   return coarseMapPoint(event.latitude, event.longitude);
 }
 
-function placeName(event) {
-  return event.resolvedPlace?.name ||
-    (canLookUpPlace.value && lookupStates.value.get(event)?.name) || event.place;
+function pointKey(point) {
+  return `${point.lat},${point.lon}`;
 }
 
-async function showPlaceName(event) {
-  const point = pendingPlacePoint(event);
-  if (!point || lookupControllers.has(event) || lookupStates.value.get(event)?.name) return;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3500);
-  lookupControllers.set(event, controller);
-  lookupStates.value.set(event, { loading: true });
-  try {
-    const result = await lookupPlace(point, controller.signal);
-    if (lookupControllers.get(event) === controller) {
-      lookupStates.value.set(event, { name: controller.signal.aborted ? "" : result });
-    }
-  } catch {
-    if (lookupControllers.get(event) === controller) lookupStates.value.set(event, { name: "" });
-  } finally {
-    clearTimeout(timer);
-    if (lookupControllers.get(event) === controller) lookupControllers.delete(event);
+function address(event) {
+  if (event.resolvedPlace?.source === "gsi") return event.resolvedPlace.name;
+  const point = addressPoint(event);
+  if (!point) return "";
+  return lookupStates.value.get(pointKey(point))?.name || "";
+}
+
+function addressLoading(event) {
+  const point = addressPoint(event);
+  return Boolean(point && lookupStates.value.get(pointKey(point))?.loading);
+}
+
+async function showAddresses(rows) {
+  const points = new Map();
+  for (const event of rows) {
+    const point = addressPoint(event);
+    if (point) points.set(pointKey(point), point);
   }
+  const queue = [...points.entries()];
+  async function worker() {
+    while (queue.length) {
+      const [key, point] = queue.shift();
+      if (lookupControllers.has(key) || lookupStates.value.get(key)?.name) continue;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3500);
+      lookupControllers.set(key, controller);
+      lookupStates.value.set(key, { loading: true });
+      try {
+        const result = await lookupPlace(point, controller.signal);
+        if (lookupControllers.get(key) === controller) {
+          lookupStates.value.set(key, { name: controller.signal.aborted ? "" : result });
+        }
+      } catch {
+        if (lookupControllers.get(key) === controller) lookupStates.value.set(key, { name: "" });
+      } finally {
+        clearTimeout(timer);
+        if (lookupControllers.get(key) === controller) lookupControllers.delete(key);
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker));
 }
 
 function clearLookups() {
   for (const controller of lookupControllers.values()) controller.abort();
   lookupControllers.clear();
   lookupStates.value.clear();
+  clearLookupCache();
 }
 
 function eventAt(row) {
@@ -77,7 +103,7 @@ function eventAt(row) {
 
 async function preparePlace(event, label = "") {
   if (!canManagePlaces.value || saving.value || !mapsUrl(event)) return false;
-  name.value = label || (event.resolvedPlace?.source === "gsi" ? event.resolvedPlace.name : lookupStates.value.get(event)?.name || "");
+  name.value = label || address(event);
   latitude.value = event.latitude;
   longitude.value = event.longitude;
   saveStatus.value = "";
@@ -109,7 +135,7 @@ const history = {
   list: () => loading.value || events.value === null ? { ok: false, code: "not_loaded" } : {
     ok: true, rows: events.value.slice(0, 50).map((event, index) => ({
       row: index + 1, place: placeName(event),
-      source: event.resolvedPlace?.source || (canManagePlaces.value && lookupStates.value.get(event)?.name ? "gsi" : null), hasMap: Boolean(mapsUrl(event)),
+      source: event.resolvedPlace?.source || null, hasMap: Boolean(mapsUrl(event)),
     })),
   },
   async prepare(row, label) {
@@ -147,6 +173,7 @@ async function load() {
   if (epoch !== requestEpoch) return;
   events.value = result;
   loading.value = false;
+  if (result) showAddresses(result);
 }
 
 // Don't leave history on a page that the browser may restore after logout.
@@ -199,8 +226,8 @@ onUnmounted(() => {
       <p class="meta gsi-note">未登録のiPhone実測点が別々の日に同じ範囲に記録された場合のみ、丸めた代表点で町字名を補足します。
         出典：<a href="https://maps.gsi.go.jp/" rel="noreferrer">国土地理院</a>（イベント履歴に合わせて加工）</p>
     </form>
-    <p v-if="!loading && events?.some(pendingPlacePoint)" class="meta gsi-note">
-      「地名を表示」を押した行だけ、概略座標を<a href="https://maps.gsi.go.jp/" rel="noreferrer">国土地理院</a>に送って町字名を確認します。
+    <p v-if="!loading && events?.some(addressPoint)" class="meta gsi-note">
+      住所は、丸めた概略座標を<a href="https://maps.gsi.go.jp/" rel="noreferrer">国土地理院</a>に送って確認します（同じ範囲は1回だけ）。
     </p>
     <p v-if="loading" class="meta" role="status">読み込み中…</p>
     <template v-else-if="events === null">
@@ -217,6 +244,7 @@ onUnmounted(() => {
               <th scope="col">日時 (JST)</th>
               <th scope="col">人物</th>
               <th scope="col">場所</th>
+              <th scope="col">住所</th>
               <th scope="col">種類</th>
               <th scope="col">緯度</th>
               <th scope="col">経度</th>
@@ -230,17 +258,10 @@ onUnmounted(() => {
               <td>
                 {{ placeName(event) || '-' }}
                 <small v-if="event.resolvedPlace?.source === 'gsi'" class="preset-point">(町字名)</small>
-                <template v-if="pendingPlacePoint(event)">
-                  <small v-if="lookupStates.get(event)?.name" class="preset-point">(町字名)</small>
-                  <button v-else type="button" class="theme-toggle point-button"
-                    :disabled="lookupStates.get(event)?.loading" @click="showPlaceName(event)">
-                    {{ lookupStates.get(event)?.loading ? '確認中…' : '地名を表示' }}
-                  </button>
-                  <small v-if="lookupStates.get(event)?.name === ''" class="preset-point" role="status">
-                    地名を取得できませんでした
-                  </small>
-                </template>
                 <small v-if="event.coordinateSource === 'preset'" class="preset-point">(基準点)</small>
+              </td>
+              <td>
+                {{ address(event) || (addressLoading(event) ? '確認中…' : '-') }}
               </td>
               <td>{{ event.action }}</td>
               <td>{{ event.latitude ?? '-' }}</td>
