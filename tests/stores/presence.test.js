@@ -614,7 +614,7 @@ describe("presence store", () => {
       expect(mock).not.toHaveBeenCalled();
     });
 
-    it("repeats every 3 minutes while reception stays open, and stops on close", async () => {
+    it("does not repeat from the browser; the server tick owns repeats", async () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date("2026-12-21T05:00:00.000Z"));
       const store = signInOwner();
@@ -628,60 +628,13 @@ describe("presence store", () => {
       });
       const fetchMock = mockFetch(
         jsonResponse({ code: "expired" }), open,
-        jsonResponse({ code: "draft", ...DRAFT }),
-        jsonResponse({ code: "expired" }), open,
       );
       await store.requestLocationOnce();
       const starts = () => fetchMock.mock.calls.filter(([, o]) =>
         JSON.parse(o.body).action === "presence_owner_start").length;
       expect(starts()).toBe(1);
-      await vi.advanceTimersByTimeAsync(179_000);
-      expect(starts()).toBe(1);
-      await vi.advanceTimersByTimeAsync(1_000);
-      expect(starts()).toBe(2);
-      store.stopRepeatMeasure();
       await vi.advanceTimersByTimeAsync(600_000);
-      expect(starts()).toBe(2);
-    });
-
-    it("does not schedule a repeat past the reception expiry", async () => {
-      vi.useFakeTimers();
-      vi.setSystemTime(new Date("2026-12-21T05:00:00.000Z"));
-      const store = signInOwner();
-      store.reception.active = true;
-      store.reception.expiresAt = "2026-12-21T05:02:00.000Z";
-      store.repeatMeasure = true;
-      store.requestPreview = { ...DRAFT };
-      mockFetch(
-        jsonResponse({ code: "expired" }),
-        jsonResponse({
-          code: "open", active: true,
-          expiresAt: "2026-12-21T05:02:00.000Z", remainingSec: 120,
-        }),
-      );
-      await store.requestLocationOnce();
-      expect(store.repeatTimer).toBeNull();
-    });
-
-    it("scheduleRepeatMeasure guards: off, closed, replace, and busy at fire time", async () => {
-      vi.useFakeTimers();
-      vi.setSystemTime(new Date("2026-12-21T05:00:00.000Z"));
-      const store = signInOwner();
-      store.scheduleRepeatMeasure(Date.now());
-      expect(store.repeatTimer).toBeNull();
-      store.repeatMeasure = true;
-      store.scheduleRepeatMeasure(Date.now());
-      expect(store.repeatTimer).toBeNull();
-      store.reception.active = true;
-      store.reception.expiresAt = "2026-12-21T05:15:00.000Z";
-      store.scheduleRepeatMeasure(Date.now());
-      const first = store.repeatTimer;
-      expect(first).not.toBeNull();
-      store.scheduleRepeatMeasure(Date.now());
-      expect(store.repeatTimer).not.toBe(first);
-      store.draft = { ...DRAFT };
-      await vi.advanceTimersByTimeAsync(180_000);
-      expect(store.repeatTimer).toBeNull();
+      expect(starts()).toBe(1);
     });
   });
 
@@ -835,6 +788,28 @@ describe("presence store", () => {
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(store.reception.active).toBe(true);
     });
+
+    it.each(["resolve", "reject"])(
+      "stop during sending wins over the late %s",
+      async (mode) => {
+        let settle;
+        const pending = new Promise((resolve, reject) => {
+          settle = mode === "resolve" ? resolve : reject;
+        });
+        const fetchMock = vi.fn(() => pending);
+        vi.stubGlobal("fetch", fetchMock);
+        const store = signInOwner();
+        armDraft(store);
+        const sending = store.sendDraft();
+        store.stopPolling();
+        settle(mode === "resolve"
+          ? jsonResponse({ code: "waiting", requestId: "x", expiresAt: FUTURE })
+          : new Error("offline"));
+        await sending;
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(store.code).toBe("");
+      },
+    );
 
     it.each(["off", "busy", "approve", "disabled", "not_armed"])(
       "shows the %s code from start and re-checks reception",
@@ -1603,15 +1578,19 @@ describe("presence store", () => {
       expect(store.draft).toEqual(DRAFT);
     });
 
-    it("blocks reception open and close while preparing", async () => {
+    it("blocks open while preparing, but close always works", async () => {
       const store = signInOwner();
       store.reception = { ...store.reception, active: true, expiresAt: FUTURE };
-      const fetchMock = mockFetch();
+      const fetchMock = mockFetch(
+        jsonResponse({ code: "closed", active: false, remainingSec: 0 }),
+      );
       store.preparing = true;
+      store.phase = "waiting";
       await store.openReception();
-      await store.closeReception();
       expect(fetchMock).not.toHaveBeenCalled();
-      expect(store.reception.active).toBe(true);
+      await store.closeReception();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(store.reception.active).toBe(false);
     });
 
     it("blocks a second send or cancel while sending or waiting", async () => {

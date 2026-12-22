@@ -10,7 +10,6 @@ import {
   isOpenReception,
   isPast,
   isReceivedLocation,
-  MEASURE_INTERVAL_MS,
   presenceButtonDisabled,
   presenceDetailText,
   presenceStatusText,
@@ -119,7 +118,6 @@ export const usePresenceStore = defineStore("presence", {
     },
     receptionTimer: null,
     repeatMeasure: false,
-    repeatTimer: null,
     // Explicit location request state.
     phase: "checking",
     // True while prepare() is talking to GAS (reception status or
@@ -589,9 +587,13 @@ export const usePresenceStore = defineStore("presence", {
     },
     /** Stop reception at once; an unconfirmed stop keeps it open. */
     async closeReception() {
-      if (this.reception.busy || this.preparing || !this.reception.active) {
+      if (this.reception.busy || !this.reception.active) {
         return;
       }
+      // Stopping must work while a measurement is pending too:
+      // cancel local polling first, then close server-side.
+      this.stopPolling();
+      this.stopRepeatMeasure();
       this.reception.busy = true;
       try {
         let json;
@@ -708,35 +710,14 @@ export const usePresenceStore = defineStore("presence", {
       if (this.gasBusy || this.draft || !this.requestPreview || !this.reception.active) return;
       const approved = this.requestPreview;
       this.requestPreview = null;
-      const startedAt = Date.now();
+      // Only the first measurement starts here; the server-side
+      // tick repeats every 3 minutes, so the browser never sends
+      // a duplicate for the same slot.
       await this.sendDraft(approved);
-      this.scheduleRepeatMeasure(startedAt);
     },
     /** Stop the 3-minute repeat (close, expiry, sign-out, unmount). */
     stopRepeatMeasure() {
       this.repeatMeasure = false;
-      if (this.repeatTimer) {
-        clearTimeout(this.repeatTimer);
-        this.repeatTimer = null;
-      }
-    },
-    /**
-     * Schedule the next measurement 3 minutes after the previous
-     * one started, as long as reception will still be open then.
-     * The page must stay open; closing it stops the repeat.
-     */
-    scheduleRepeatMeasure(startedAt) {
-      if (!this.repeatMeasure || !this.reception.active) return;
-      const nextAt = startedAt + MEASURE_INTERVAL_MS;
-      if (Date.parse(this.reception.expiresAt) <= nextAt) return;
-      if (this.repeatTimer) clearTimeout(this.repeatTimer);
-      this.repeatTimer = setTimeout(async () => {
-        this.repeatTimer = null;
-        if (!this.repeatMeasure || !this.reception.active || this.gasBusy || this.draft) return;
-        this.clearLocation();
-        await this.prepare(false, "open");
-        await this.requestLocationOnce();
-      }, Math.max(0, nextAt - Date.now()));
     },
     /**
      * The request button: clear a shown location (then re-check
@@ -803,6 +784,7 @@ export const usePresenceStore = defineStore("presence", {
       }
       this.draft = null;
       this.sendGeneration += 1;
+      const startEpoch = this.pollingEpoch;
       this.phase = "sending";
       this.statusText = "送信中です";
       let json;
@@ -813,10 +795,12 @@ export const usePresenceStore = defineStore("presence", {
           approved,
         });
       } catch {
+        if (startEpoch !== this.pollingEpoch) return;
         this.setCode("send_unknown");
         await this.refreshReception();
         return;
       }
+      if (startEpoch !== this.pollingEpoch) return;
       if (this.handleAuthFailure(json)) {
         return;
       }

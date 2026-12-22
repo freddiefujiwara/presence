@@ -84,7 +84,7 @@ onBeforeUnmount(() => {
           <button
             class="theme-toggle presence-reception-close"
             type="button"
-            :disabled="store.gasBusy"
+            :disabled="store.reception.busy"
             @click="store.closeReception()"
           >
             今すぐ停止
@@ -139,7 +139,7 @@ onBeforeUnmount(() => {
       <p class="meta">
         <small>
           受付を開くだけでは位置取得もメール送信もしません。取得を始めると、
-          受付が終わるまで3分ごとに計測します（このページを開いたままにしてください）。
+          受付が終わるまで3分ごとに計測します（このページを閉じても続きます）。
         </small>
       </p>
     </div>

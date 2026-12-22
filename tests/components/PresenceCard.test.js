@@ -279,7 +279,7 @@ describe("PresenceCard", () => {
     }
   });
 
-  it("disables stopping reception and the dialog while waiting", () => {
+  it("keeps stopping reception available while waiting, dialog disabled", () => {
     const store = usePresenceStore();
     store.phase = "waiting";
     store.reception.active = true;
@@ -289,7 +289,7 @@ describe("PresenceCard", () => {
     const wrapper = mount(PresenceCard);
     expect(
       wrapper.get("button.presence-reception-close").attributes("disabled"),
-    ).toBeDefined();
+    ).toBeUndefined();
     const dialogButtons = wrapper.findAll(".presence-dialog-actions button");
     expect(dialogButtons).toHaveLength(2);
     for (const button of dialogButtons) {
@@ -310,7 +310,7 @@ describe("PresenceCard", () => {
     ).toBeDefined();
     expect(
       wrapper.get("button.presence-reception-close").attributes("disabled"),
-    ).toBeDefined();
+    ).toBeUndefined();
   });
 
 });
