@@ -169,7 +169,7 @@ for (const duration of [null, 15, 30, 60, 120, 240]) {
     await page.goto("/presence/staging/#share=synthetic-share");
     const readyButton = page.getByRole("button", { name: "現在地を取得", exact: true });
     const button = duration === null ? readyButton : page.getByRole("button", {
-      name: `${duration < 60 ? `${duration}分` : `${duration / 60}時間`}だけ開いて取得`, exact: true,
+      name: `${duration < 60 ? `${duration}分` : `${duration / 60}時間`}開いて3分ごとに計測`, exact: true,
     });
     await expect(button).toBeEnabled();
     await expect(page.getByText(/起動メールを1通送ります。/)).toBeVisible();
@@ -179,7 +179,7 @@ for (const duration of [null, 15, 30, 60, 120, 240]) {
       await expect.poll(() => starts.length).toBe(1);
       await expect(readyButton).toBeDisabled();
       expect(ensures).toEqual(duration === null ? [] : [
-        { action: "presence_reception_ensure", durationMinutes: duration, share_token: "synthetic-share" },
+        { action: "presence_reception_ensure", durationMinutes: duration, repeat: true, share_token: "synthetic-share" },
       ]);
       await expect(page.getByRole("dialog")).not.toBeVisible();
       expect(starts[0]).toEqual({ action: "presence_owner_start", share_token: "synthetic-share", approved: draft });

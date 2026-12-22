@@ -556,7 +556,7 @@ export const usePresenceStore = defineStore("presence", {
      * no location, asks for no draft, and sends no mail; the next
      * explicit request does that.
      */
-    async openReception(durationMinutes = this.reception.durationMinutes, action = "presence_reception_open") {
+    async openReception(durationMinutes = this.reception.durationMinutes, action = "presence_reception_open", repeat = false) {
       if (this.reception.busy || this.preparing) {
         return;
       }
@@ -568,6 +568,7 @@ export const usePresenceStore = defineStore("presence", {
             action,
             ...this.authPayload(),
             durationMinutes,
+            repeat,
           });
         } catch {
           json = { code: "unavailable" };
@@ -696,7 +697,7 @@ export const usePresenceStore = defineStore("presence", {
       if (this.gasBusy || this.draft || this.reception.active) return;
       this.repeatMeasure = true;
       this.clearLocation();
-      const code = await this.openReception(durationMinutes, "presence_reception_ensure");
+      const code = await this.openReception(durationMinutes, "presence_reception_ensure", true);
       if (code !== "open") return;
       await this.prepare(false, code);
       await this.requestLocationOnce();
@@ -705,9 +706,6 @@ export const usePresenceStore = defineStore("presence", {
     // draft. WebMCP continues to use its separate draft/confirmation path.
     async requestLocationOnce() {
       if (this.gasBusy || this.draft || !this.requestPreview || !this.reception.active) return;
-      // A manual measurement while reception is open also starts
-      // the 3-minute repeat until reception ends.
-      this.repeatMeasure = true;
       const approved = this.requestPreview;
       this.requestPreview = null;
       const startedAt = Date.now();

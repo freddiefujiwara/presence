@@ -101,7 +101,7 @@ onBeforeUnmount(() => {
             aria-describedby="presence-mail-note"
             :disabled="store.gasBusy || store.phase === 'checking'"
             @click="store.requestLocationWithReception(option.minutes)"
-          >{{ option.label }}だけ開いて取得</button>
+          >{{ option.label }}開いて3分ごとに計測</button>
         </p>
         <details>
           <summary>受付だけ開く</summary>

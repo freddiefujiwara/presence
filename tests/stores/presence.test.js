@@ -620,6 +620,7 @@ describe("presence store", () => {
       const store = signInOwner();
       store.reception.active = true;
       store.reception.expiresAt = "2026-12-21T05:15:00.000Z";
+      store.repeatMeasure = true;
       store.requestPreview = { ...DRAFT };
       const open = jsonResponse({
         code: "open", active: true,
@@ -649,6 +650,7 @@ describe("presence store", () => {
       const store = signInOwner();
       store.reception.active = true;
       store.reception.expiresAt = "2026-12-21T05:02:00.000Z";
+      store.repeatMeasure = true;
       store.requestPreview = { ...DRAFT };
       mockFetch(
         jsonResponse({ code: "expired" }),
@@ -1219,6 +1221,7 @@ describe("presence store", () => {
         action: "presence_reception_open",
         session_token: "dummy-session",
         durationMinutes: 15,
+        repeat: false,
       });
       expect(store.reception.active).toBe(true);
       expect(store.reception.remainingSec).toBe(900);
@@ -1252,6 +1255,7 @@ describe("presence store", () => {
         action: "presence_reception_open",
         share_token: "dummy-share",
         durationMinutes: 15,
+        repeat: false,
       });
       expect(store.reception.active).toBe(true);
     });

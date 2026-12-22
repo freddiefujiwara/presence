@@ -40,7 +40,7 @@ describe("PresenceCard", () => {
     );
     expect(wrapper.find("button.presence-request").exists()).toBe(false);
     const buttons = wrapper.findAll("button.presence-one-tap");
-    expect(buttons.map((button) => button.text())).toEqual(["15分だけ開いて取得", "30分だけ開いて取得", "1時間だけ開いて取得", "2時間だけ開いて取得", "4時間だけ開いて取得"]);
+    expect(buttons.map((button) => button.text())).toEqual(["15分開いて3分ごとに計測", "30分開いて3分ごとに計測", "1時間開いて3分ごとに計測", "2時間開いて3分ごとに計測", "4時間開いて3分ごとに計測"]);
     for (const button of buttons) expect(button.attributes("disabled")).toBeDefined();
     const open = wrapper.get("button.presence-reception-open");
     expect(open.text()).toBe("受付を開く");
