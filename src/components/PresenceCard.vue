@@ -133,6 +133,9 @@ onBeforeUnmount(() => {
           </p>
         </details>
       </template>
+      <p v-if="store.stopUnconfirmed && !store.reception.active" class="error">
+        停止が確認できていません。定期計測が続いている可能性があります。
+      </p>
       <p v-if="store.reception.message" class="error">
         {{ store.reception.message }}
       </p>

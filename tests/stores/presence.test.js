@@ -1081,6 +1081,7 @@ describe("presence store", () => {
         code: "",
         message: "",
         busy: false,
+        repeatCode: "",
       });
       expect(store.receptionRemainingText).toBe("残り 0秒");
       expect(store.buttonDisabled).toBe(true);
@@ -1386,6 +1387,33 @@ describe("presence store", () => {
       expect(store.authMode).toBe("none");
       expect(store.reception.active).toBe(false);
       expect(store.reception.busy).toBe(false);
+      // The unconfirmed stop survives auth expiry as a warning.
+      expect(store.stopUnconfirmed).toBe(true);
+    });
+
+    it.each(["send_unknown", "repeat_halted", "unavailable", ""])(
+      "does not show measuring when GAS did not confirm the first send (%s)",
+      async (repeatCode) => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date(NOW));
+        mockFetch(jsonResponse({ ...openResponse(), repeat: true, repeatCode }));
+        const store = signInOwner();
+        await store.requestLocationWithReception(15);
+        expect(store.statusText).toBe("計測を開始できませんでした");
+        expect(store.reception.active).toBe(true);
+        expect(store.repeatMeasure).toBe(false);
+        expect(store.reception.message).toContain("初回送信が確認できませんでした");
+      },
+    );
+
+    it("shows measuring only on a GAS-confirmed start", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW));
+      mockFetch(jsonResponse({ ...openResponse(), repeat: true, repeatCode: "waiting_interval" }));
+      const store = signInOwner();
+      await store.requestLocationWithReception(15);
+      expect(store.statusText).toBe("3分ごとに計測中です");
+      expect(store.reception.active).toBe(true);
     });
 
     it("ignores closing while closed or busy", async () => {

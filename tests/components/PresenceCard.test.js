@@ -101,7 +101,7 @@ describe("PresenceCard", () => {
   it.each([[0, 15], [1, 30], [2, 60], [3, 120], [4, 240]])("opens and requests without a second press (%s)", async (index, minutes) => {
     const store = usePresenceStore();
     store.setCode("not_armed");
-    const open = { code: "open", active: true, expiresAt: "2999-01-01T00:00:00Z" };
+    const open = { code: "open", active: true, expiresAt: "2999-01-01T00:00:00Z", repeat: true, repeatCode: "waiting" };
     const fetchMock = vi.fn(async (_url, options) => {
       const { action } = JSON.parse(options.body);
       if (action === "presence_owner_start") {

@@ -115,9 +115,11 @@ export const usePresenceStore = defineStore("presence", {
       code: "",
       message: "",
       busy: false,
+      repeatCode: "",
     },
     receptionTimer: null,
     repeatMeasure: false,
+    stopUnconfirmed: false,
     // Explicit location request state.
     phase: "checking",
     // True while prepare() is talking to GAS (reception status or
@@ -246,6 +248,10 @@ export const usePresenceStore = defineStore("presence", {
       if (!status) {
         return false;
       }
+      // Auth expiry must not silently drop a possibly-running
+      // repeat: keep the warning (and, after re-login, the stop
+      // button via the refreshed reception) until stop is confirmed.
+      if (this.reception.active) this.stopUnconfirmed = true;
       this.stopPolling();
       this.clearLocation();
       this.resetReception();
@@ -430,6 +436,7 @@ export const usePresenceStore = defineStore("presence", {
         code: "",
         message: "",
         busy: false,
+        repeatCode: "",
       };
     },
     stopReceptionTimer() {
@@ -493,6 +500,7 @@ export const usePresenceStore = defineStore("presence", {
         this.reception.expiresAt = json.expiresAt;
         this.reception.remainingSec = receptionRemainingSec(json.expiresAt);
         this.reception.code = "open";
+        this.reception.repeatCode = json.repeatCode ?? "";
         this.reception.message = "";
         this.startReceptionTimer();
         return "open";
@@ -506,6 +514,10 @@ export const usePresenceStore = defineStore("presence", {
       this.reception.expiresAt = "";
       this.reception.remainingSec = 0;
       this.reception.code = code;
+      this.reception.repeatCode = "";
+      if (code === "closed" || code === "disabled") {
+        this.stopUnconfirmed = false;
+      }
       this.reception.message =
         code === "closed" ? "" : presenceStatusText(code);
       this.stopRepeatMeasure();
@@ -615,6 +627,7 @@ export const usePresenceStore = defineStore("presence", {
           // so reception and repeat measuring may still be running
           // server-side: keep the stop button and say so plainly.
           this.reception.active = true;
+          this.stopUnconfirmed = true;
           this.reception.code = json?.code ?? "unavailable";
           this.reception.message =
             "停止できませんでした。定期計測が続いている可能性があります。もう一度停止してください。";
@@ -709,7 +722,21 @@ export const usePresenceStore = defineStore("presence", {
         return;
       }
       // GAS sends the first measurement as well as the repeats;
-      // the browser never sends, so they cannot duplicate.
+      // the browser never sends, so they cannot duplicate. Only
+      // GAS-confirmed starts (waiting / waiting_interval) may show
+      // as measuring; a failed or unconfirmed first send is shown
+      // as such, with reception (and the stop button) kept open.
+      const repeatCode = this.reception.repeatCode;
+      if (repeatCode !== "waiting" && repeatCode !== "waiting_interval") {
+        this.stopRepeatMeasure();
+        this.phase = "state";
+        this.code = repeatCode || "unavailable";
+        this.statusText = "計測を開始できませんでした";
+        this.detailText =
+          "初回送信が確認できませんでした。停止してからもう一度お試しください。";
+        this.reception.message = this.detailText;
+        return;
+      }
       this.phase = "waiting";
       this.statusText = "3分ごとに計測中です";
       this.detailText = "受付が終わるまで計測を続けます。";
