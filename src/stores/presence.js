@@ -593,7 +593,6 @@ export const usePresenceStore = defineStore("presence", {
       // Stopping must work while a measurement is pending too:
       // cancel local polling first, then close server-side.
       this.stopPolling();
-      this.stopRepeatMeasure();
       this.reception.busy = true;
       try {
         let json;
@@ -608,20 +607,25 @@ export const usePresenceStore = defineStore("presence", {
         if (this.handleAuthFailure(json)) {
           return;
         }
-        if (json?.code === "unavailable") {
-          // The stop was not confirmed, so reception may still be
-          // open server-side: keep counting down and say so.
-          this.reception.code = "unavailable";
+        if (json?.code === "open") {
+          this.applyReception(json);
+        }
+        if (json?.code !== "closed" && json?.code !== "disabled") {
+          // The stop was not confirmed (rejected or unreachable),
+          // so reception and repeat measuring may still be running
+          // server-side: keep the stop button and say so plainly.
+          this.reception.active = true;
+          this.reception.code = json?.code ?? "unavailable";
           this.reception.message =
-            "停止を確認できませんでした。接続を確認してください。";
+            "停止できませんでした。定期計測が続いている可能性があります。もう一度停止してください。";
+          this.statusText = "停止できませんでした";
+          this.detailText =
+            "定期計測が続いている可能性があります。もう一度停止してください。";
           return;
         }
+        this.stopRepeatMeasure();
         const code = this.applyReception(json);
-        if (code === "open") {
-          this.alignOpenStatus();
-        } else {
-          this.alignClosedStatus(code);
-        }
+        this.alignClosedStatus(code);
       } finally {
         this.reception.busy = false;
       }
@@ -700,9 +704,15 @@ export const usePresenceStore = defineStore("presence", {
       this.repeatMeasure = true;
       this.clearLocation();
       const code = await this.openReception(durationMinutes, "presence_reception_ensure", true);
-      if (code !== "open") return;
-      await this.prepare(false, code);
-      await this.requestLocationOnce();
+      if (code !== "open") {
+        this.stopRepeatMeasure();
+        return;
+      }
+      // GAS sends the first measurement as well as the repeats;
+      // the browser never sends, so they cannot duplicate.
+      this.phase = "waiting";
+      this.statusText = "3分ごとに計測中です";
+      this.detailText = "受付が終わるまで計測を続けます。";
     },
     // This action is only called by an explicit UI press on the displayed
     // draft. WebMCP continues to use its separate draft/confirmation path.

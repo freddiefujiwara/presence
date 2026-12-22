@@ -1346,7 +1346,7 @@ describe("presence store", () => {
         expect(store.reception.active).toBe(true);
         expect(store.reception.code).toBe("unavailable");
         expect(store.reception.message).toBe(
-          "停止を確認できませんでした。接続を確認してください。",
+          "停止できませんでした。定期計測が続いている可能性があります。もう一度停止してください。",
         );
         expect(store.reception.busy).toBe(false);
         await vi.advanceTimersByTimeAsync(RECEPTION_TICK_MS);
@@ -1374,7 +1374,8 @@ describe("presence store", () => {
       await store.closeReception();
       expect(store.reception.active).toBe(true);
       expect(store.reception.remainingSec).toBe(900);
-      expect(store.statusText).toBe("受付中です");
+      expect(store.statusText).toBe("停止できませんでした");
+      expect(store.reception.message).toContain("定期計測が続いている可能性があります");
     });
 
     it("returns to the login gate when closing is refused", async () => {
@@ -1515,14 +1516,15 @@ describe("presence store", () => {
       expect(store.statusText).toBe("送信中です");
     });
 
-    it("treats an empty close response as unavailable", async () => {
+    it("treats an empty close response as unavailable and keeps the stop button", async () => {
       mockFetch(jsonResponse(null));
       const store = signInOwner();
       store.reception.active = true;
       await store.closeReception();
-      expect(store.reception.active).toBe(false);
-      expect(store.code).toBe("unavailable");
-      expect(store.reception.message).toBe("接続を確認してください");
+      expect(store.reception.active).toBe(true);
+      expect(store.reception.code).toBe("unavailable");
+      expect(store.reception.message).toContain("定期計測が続いている可能性があります");
+      expect(store.statusText).toBe("停止できませんでした");
     });
 
     it("gates the request button on reception in every phase", () => {

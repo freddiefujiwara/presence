@@ -117,13 +117,13 @@ describe("PresenceCard", () => {
     button.element.click();
     await flushPromises();
     const calls = fetchMock.mock.calls.map(([, options]) => JSON.parse(options.body));
+    // GAS sends the first measurement too; the browser only opens.
     expect(calls.map(({ action }) => action)).toEqual([
-      "presence_reception_ensure", "presence_owner_draft",
-      "presence_owner_start", "presence_reception_status",
+      "presence_reception_ensure",
     ]);
     expect(calls[0].durationMinutes).toBe(minutes);
-    expect(calls[2].approved).toEqual(DRAFT);
-    expect(store.code).toBe("send_unknown");
+    expect(calls[0].repeat).toBe(true);
+    expect(store.statusText).toBe("3分ごとに計測中です");
     expect(wrapper.find("button.presence-one-tap").exists()).toBe(false);
   });
 
