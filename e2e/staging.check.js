@@ -133,7 +133,11 @@ for (const duration of [null, 15, 30, 60, 120, 240]) {
     const starts = [];
     const ensures = [];
     let active = duration === null;
-    const open = { code: "open", active: true, expiresAt: "2999-01-01T00:00:00Z", repeat: true, repeatCode: "waiting" };
+    // Already-open reception is reception-only, so a manual
+    // request can start; ensuring with a duration starts repeat
+    // measuring on GAS instead.
+    const open = { code: "open", active: true, expiresAt: "2999-01-01T00:00:00Z", repeat: false, repeatCode: "off" };
+    const openRepeat = { ...open, repeat: true, repeatCode: "waiting" };
     const draft = { from: "sender@example.invalid", to: "iphone@example.invalid",
       subject: "Synthetic location request", body: "Synthetic one-shot test." };
     let releaseStart;
@@ -151,7 +155,7 @@ for (const duration of [null, 15, 30, 60, 120, 240]) {
         case "presence_reception_ensure":
           ensures.push(body);
           active = true;
-          json = open;
+          json = openRepeat;
           break;
         case "presence_owner_draft": json = { code: "draft", ...draft }; break;
         case "presence_owner_start":
