@@ -1,10 +1,10 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { usePresenceStore } from "../../src/stores/presence";
 import PresenceCard from "../../src/components/PresenceCard.vue";
 import PresenceResultMap from "../../src/components/PresenceResultMap.vue";
-import { coarseMapPoint } from "../../src/domain/resultMap";
+import { clearLookupCache, coarseMapPoint } from "../../src/domain/resultMap";
 
 const POINT = { lat: "35.681", lon: "139.767" }; // Public landmark fixture.
 const area = { results: { muniCd: "13101", lv01Nm: "丸の内一丁目" } };
@@ -13,6 +13,7 @@ const reverse = { ok: true, json: async () => area };
 const catalog = { ok: true, text: async () => muni };
 
 describe("Presence result map", () => {
+  beforeEach(() => clearLookupCache());
   afterEach(() => vi.unstubAllGlobals());
 
   it("rounds valid points and rejects invalid input", () => {

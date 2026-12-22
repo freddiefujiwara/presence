@@ -30,19 +30,46 @@ function municipalityName(source, code) {
   return "";
 }
 
+const addressCache = new Map();
+let municipalitiesCache = null;
+
+export function clearLookupCache() {
+  addressCache.clear();
+  municipalitiesCache = null;
+}
+
+async function fetchMunicipalities(fetcher) {
+  try {
+    const response = await fetcher(GSI_MUNICIPALITIES, { credentials: "omit", referrerPolicy: "no-referrer" });
+    return response.ok ? await response.text() : "";
+  } catch {
+    return "";
+  }
+}
+
+function municipalities(fetcher) {
+  municipalitiesCache ??= fetchMunicipalities(fetcher).then((text) => {
+    if (!text) municipalitiesCache = null;
+    return text;
+  });
+  return municipalitiesCache;
+}
+
 export async function lookupPlace({ lat, lon }, signal, fetcher = fetch) {
+  const key = `${lat},${lon}`;
+  if (addressCache.has(key)) return addressCache.get(key);
   const params = new URLSearchParams({ lat, lon });
   const options = { signal, credentials: "omit", referrerPolicy: "no-referrer" };
-  const [reverse, municipalities] = await Promise.all([
+  const [reverse, catalog] = await Promise.all([
     fetcher(`${GSI_REVERSE}?${params}`, options),
-    fetcher(GSI_MUNICIPALITIES, options).then(async (response) =>
-      response.ok ? response.text() : "", () => "",
-    ).catch(() => ""),
+    municipalities(fetcher),
   ]);
   if (!reverse.ok) return "";
   const { results } = await reverse.json() ?? {};
   const code = String(results?.muniCd ?? "");
   if (!/^\d{4,5}$/.test(code)) return "";
   const area = typeof results.lv01Nm === "string" ? results.lv01Nm.trim().slice(0, 100) : "";
-  return municipalityName(municipalities, code) + area;
+  const address = municipalityName(catalog, code) + area;
+  if (address) addressCache.set(key, address);
+  return address;
 }
