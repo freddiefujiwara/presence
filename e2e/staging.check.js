@@ -170,7 +170,16 @@ for (const duration of [null, 15, 30, 60, 120, 240]) {
       }
       return route.fulfill({ json, headers: { "Access-Control-Allow-Origin": appOrigin } });
     });
-    await page.goto("/presence/staging/#share=synthetic-share");
+    if (duration === null) {
+      await page.goto("/presence/staging/#share=synthetic-share");
+    } else {
+      // Repeat measuring is owner-only: sign in as the owner.
+      await page.addInitScript(() => {
+        localStorage.setItem("presence-session-token:staging", "synthetic-owner");
+        localStorage.setItem("presence-session-expires-at:staging", "2999-01-01T00:00:00Z");
+      });
+      await page.goto("/presence/staging/");
+    }
     const readyButton = page.getByRole("button", { name: "現在地を取得", exact: true });
     const button = duration === null ? readyButton : page.getByRole("button", {
       name: `${duration < 60 ? `${duration}分` : `${duration / 60}時間`}開いて3分ごとに計測`, exact: true,
@@ -191,7 +200,7 @@ for (const duration of [null, 15, 30, 60, 120, 240]) {
       }
       await expect(readyButton).toBeDisabled();
       expect(ensures).toEqual(duration === null ? [] : [
-        { action: "presence_reception_ensure", durationMinutes: duration, repeat: true, share_token: "synthetic-share" },
+        { action: "presence_reception_ensure", durationMinutes: duration, repeat: true, session_token: "synthetic-owner" },
       ]);
       await expect(page.getByRole("dialog")).not.toBeVisible();
       if (duration === null) {
