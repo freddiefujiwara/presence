@@ -53,7 +53,7 @@ test("a valid magic link can use history without link management controls", asyn
   // A share session cannot start repeat measuring, so the duration
   // buttons open reception only and say so.
   await expect(page.getByRole("button", { name: "15分受付を開く", exact: true })).toBeEnabled();
-  await expect(page.getByText("共有リンクでは定期計測は開始できません")).toBeVisible();
+  await expect(page.getByText("共有リンクでは定期計測は開始できません").first()).toBeVisible();
   const history = page.getByRole("navigation").getByRole("link", { name: "イベント履歴" });
   await expect(history).toBeVisible();
   await expect(page.getByRole("heading", { name: "マジックリンク" })).toHaveCount(0);
