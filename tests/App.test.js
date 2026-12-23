@@ -565,3 +565,306 @@ describe('private history registration API client', () => {
     expect(await store.registerHistoryPlace(point)).toBe('unavailable');
   });
 });
+
+describe("App Google sign-in and update check", () => {
+  const GOOGLE_SCRIPT = 'script[src="https://accounts.google.com/gsi/client"]';
+
+  const removeGoogleScripts = () => {
+    document.querySelectorAll(GOOGLE_SCRIPT).forEach((el) => el.remove());
+  };
+  const lastGoogleScript = () => {
+    const scripts = document.querySelectorAll(GOOGLE_SCRIPT);
+    return scripts[scripts.length - 1];
+  };
+  const googleMock = () => {
+    const initialize = vi.fn();
+    const renderButton = vi.fn();
+    window.google = { accounts: { id: { initialize, renderButton } } };
+    return { initialize, renderButton };
+  };
+  // Flip the login gate off and back on so the watcher re-renders the
+  // Google button (the same path as signing out back to the gate).
+  const reopenLoginGate = async (store) => {
+    store.authMode = "owner";
+    await flushPromises();
+    store.authMode = "none";
+    await flushPromises();
+  };
+
+  beforeEach(() => {
+    clearLookupCache();
+    setActivePinia(createPinia());
+    vi.stubEnv("BASE_URL", "/presence/");
+    localStorage.clear();
+    sessionStorage.clear();
+    window.history.replaceState(null, "", "/presence/");
+    delete window.google;
+    removeGoogleScripts();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    delete window.google;
+    removeGoogleScripts();
+  });
+
+  it("renders the Google button once the script loads and handles credentials", async () => {
+    vi.stubEnv("VITE_GOOGLE_CLIENT_ID", "dummy-client-id");
+    mockDraftFetch();
+    const wrapper = mount(App);
+    await flushPromises();
+    expect(wrapper.text()).not.toContain("VITE_GOOGLE_CLIENT_ID が未設定です。");
+    const script = lastGoogleScript();
+    expect(script).toBeTruthy();
+    expect(script.async).toBe(true);
+    expect(script.defer).toBe(true);
+
+    // Script "loads" but the Google API object is still absent:
+    // renderGoogleButton must bail out instead of throwing.
+    script.onload();
+    await flushPromises();
+    expect(wrapper.find(".google-login-button").exists()).toBe(true);
+
+    // Same when accounts exists without the id API.
+    window.google = { accounts: {} };
+    const store = usePresenceStore();
+    await reopenLoginGate(store);
+
+    const { initialize, renderButton } = googleMock();
+    await reopenLoginGate(store);
+    expect(initialize).toHaveBeenCalledTimes(1);
+    expect(initialize.mock.calls[0][0].client_id).toBe("dummy-client-id");
+    const callback = initialize.mock.calls[0][0].callback;
+    expect(typeof callback).toBe("function");
+    expect(renderButton).toHaveBeenCalledTimes(1);
+    expect(renderButton.mock.calls[0][0]).toBe(
+      wrapper.get(".google-login-button").element,
+    );
+    expect(renderButton.mock.calls[0][1]).toEqual({
+      theme: "outline",
+      size: "large",
+      text: "signin_with",
+      shape: "pill",
+    });
+
+    const exchange = vi
+      .spyOn(store, "exchangeSession")
+      .mockResolvedValue(false);
+    const prepare = vi.spyOn(store, "prepare").mockResolvedValue(undefined);
+
+    // No credential: nothing is exchanged.
+    await callback();
+    await callback({});
+    await callback({ credential: "" });
+    expect(exchange).not.toHaveBeenCalled();
+    expect(prepare).not.toHaveBeenCalled();
+
+    // A refused exchange does not prepare the reception.
+    await callback({ credential: "dummy-credential" });
+    expect(exchange).toHaveBeenCalledWith("dummy-credential");
+    expect(prepare).not.toHaveBeenCalled();
+
+    // A successful exchange on the reception page prepares it.
+    exchange.mockResolvedValue(true);
+    await callback({ credential: "dummy-credential" });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(prepare).toHaveBeenCalledWith(false);
+    wrapper.unmount();
+  });
+
+  it("shows an error when the Google script fails to load", async () => {
+    window.google = {};
+    const wrapper = mount(App);
+    await flushPromises();
+    expect(wrapper.text()).not.toContain("読み込みに失敗しました");
+    lastGoogleScript().onerror();
+    await flushPromises();
+    expect(wrapper.text()).toContain(
+      "Googleログインスクリプトの読み込みに失敗しました。",
+    );
+    wrapper.unmount();
+  });
+
+  it("does not render the button when the client id is not configured", async () => {
+    const wrapper = mount(App);
+    await flushPromises();
+    const { initialize, renderButton } = googleMock();
+    lastGoogleScript().onload();
+    await flushPromises();
+    expect(initialize).not.toHaveBeenCalled();
+    expect(renderButton).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain("VITE_GOOGLE_CLIENT_ID が未設定です。");
+    wrapper.unmount();
+  });
+
+  it("uses an already-loaded Google API without adding a script", async () => {
+    vi.stubEnv("VITE_GOOGLE_CLIENT_ID", "dummy-client-id");
+    const { initialize, renderButton } = googleMock();
+    const wrapper = mount(App);
+    await flushPromises();
+    expect(document.querySelectorAll(GOOGLE_SCRIPT)).toHaveLength(0);
+    // The immediate watcher and the googleReady change both render.
+    expect(initialize).toHaveBeenCalled();
+    expect(renderButton).toHaveBeenCalledTimes(initialize.mock.calls.length);
+    wrapper.unmount();
+  });
+
+  it("bails out when the button root disappears before rendering", async () => {
+    vi.stubEnv("VITE_GOOGLE_CLIENT_ID", "dummy-client-id");
+    mockDraftFetch();
+    const wrapper = mount(App);
+    await flushPromises();
+    lastGoogleScript().onload();
+    await flushPromises();
+    const { initialize } = googleMock();
+    const store = usePresenceStore();
+    store.authMode = "owner";
+    await flushPromises();
+    store.authMode = "none";
+    // The gate re-renders and the watcher queues its nextTick render;
+    // drop the template ref in between, as a re-render race would.
+    Promise.resolve().then(() => {
+      wrapper.vm.$.setupState.googleButtonRoot = null;
+    });
+    await flushPromises();
+    expect(initialize).not.toHaveBeenCalled();
+    // With the root back, the same gate cycle renders normally.
+    await reopenLoginGate(store);
+    expect(initialize).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it("does not prepare the reception after signing in on the list page", async () => {
+    vi.stubEnv("VITE_GOOGLE_CLIENT_ID", "dummy-client-id");
+    window.history.replaceState(null, "", "/presence/list");
+    const { initialize } = googleMock();
+    const wrapper = mount(App);
+    await flushPromises();
+    const callback = initialize.mock.calls[0][0].callback;
+    const store = usePresenceStore();
+    vi.spyOn(store, "exchangeSession").mockResolvedValue(true);
+    const prepare = vi.spyOn(store, "prepare").mockResolvedValue(undefined);
+    await callback({ credential: "dummy-credential" });
+    expect(prepare).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it("rechecks for a new version on visibility return, throttled, then reloads on update", async () => {
+    const entry = document.createElement("script");
+    entry.src = "https://example.com/presence/assets/index-aaa.js";
+    document.head.appendChild(entry);
+    // A fixed clock in the past also keeps visibility listeners left
+    // by earlier mounts throttled (their last check is "in the future").
+    let now = 1_700_000_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    let deployed = "index-aaa.js";
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      text: async () =>
+        `<script src="/presence/assets/${deployed}"></script>`,
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    let visibility = "visible";
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => visibility,
+    });
+    const originalLocation = window.location;
+    try {
+      const wrapper = mount(App);
+      await flushPromises();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0][0]).toBe("https://example.com/presence/");
+      expect(wrapper.find(".update-bar").exists()).toBe(false);
+
+      // Returning to the foreground while still hidden: no check.
+      visibility = "hidden";
+      document.dispatchEvent(new Event("visibilitychange"));
+      await flushPromises();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Visible again but inside the throttle interval: no check.
+      visibility = "visible";
+      document.dispatchEvent(new Event("visibilitychange"));
+      await flushPromises();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // After the interval, a newly deployed version shows the banner.
+      deployed = "index-bbb.js";
+      now += 5 * 60_000;
+      document.dispatchEvent(new Event("visibilitychange"));
+      await flushPromises();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(wrapper.get(".update-bar").text()).toContain("新しい版があります");
+
+      // Once the banner is up, further returns do not recheck.
+      now += 10 * 60_000;
+      document.dispatchEvent(new Event("visibilitychange"));
+      await flushPromises();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      const replace = vi.fn();
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: { pathname: "/presence/", hash: "#dummy", search: "", replace },
+      });
+      await wrapper.get(".update-bar-button").trigger("click");
+      expect(replace).toHaveBeenCalledTimes(1);
+      expect(replace).toHaveBeenCalledWith(`/presence/?v=${now}#dummy`);
+      wrapper.unmount();
+    } finally {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: originalLocation,
+      });
+      delete document.visibilityState;
+      entry.remove();
+    }
+  });
+
+  it("warns about an unconfirmed stop on the login gate and the expired-link screen", async () => {
+    const wrapper = mount(App);
+    await flushPromises();
+    const store = usePresenceStore();
+    store.stopUnconfirmed = true;
+    store.loginError = "dummy login error";
+    await flushPromises();
+    expect(wrapper.text()).toContain("dummy login error");
+    expect(wrapper.text()).toContain(
+      "停止が確認できていません。定期計測が続いている可能性があります。再度ログインして停止してください。",
+    );
+    store.shareExpired = true;
+    await flushPromises();
+    expect(wrapper.text()).toContain("リンクの有効期限が切れています");
+    expect(wrapper.text()).toContain(
+      "停止が確認できていません。定期計測が続いている可能性があります。新しいリンクで開いて停止してください。",
+    );
+    wrapper.unmount();
+  });
+
+  it("shows the endpoint error and skips preparation in a staging build without an endpoint", async () => {
+    vi.resetModules();
+    vi.stubEnv("VITE_STAGING", "1");
+    vi.stubEnv("VITE_GAS_ENDPOINT", "");
+    vi.stubEnv("BASE_URL", "/presence/staging/");
+    window.history.replaceState(null, "", "/presence/staging/");
+    localStorage.setItem("presence-session-token:staging", "dummy-session");
+    localStorage.setItem(
+      "presence-session-expires-at:staging",
+      "2999-01-01T00:00:00.000Z",
+    );
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const { default: StagingApp } = await import("../src/App.vue");
+    const wrapper = mount(StagingApp);
+    await flushPromises();
+    expect(wrapper.text()).toContain(
+      "VITE_GAS_ENDPOINT が未設定のため、ステージングAPIに接続できません。",
+    );
+    // Authenticated, but the missing endpoint means no prepare/fetch.
+    expect(fetchMock).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+});

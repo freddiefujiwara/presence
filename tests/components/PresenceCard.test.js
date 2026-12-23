@@ -353,4 +353,52 @@ describe("PresenceCard", () => {
     ).toBeUndefined();
   });
 
+  it("requests the location once when no location is shown yet", async () => {
+    const store = usePresenceStore();
+    store.phase = "ready";
+    store.reception.active = true;
+    store.reception.expiresAt = "2999-01-01T00:00:00.000Z";
+    store.reception.remainingSec = 899;
+    store.requestPreview = { ...DRAFT };
+    const requestLocationOnce = vi
+      .spyOn(store, "requestLocationOnce")
+      .mockResolvedValue();
+    const requestDraft = vi.spyOn(store, "requestDraft").mockResolvedValue();
+    const wrapper = mount(PresenceCard);
+    const button = wrapper.get("button.presence-request");
+    expect(button.text()).toBe("現在地を取得");
+    expect(button.attributes("disabled")).toBeUndefined();
+    await button.trigger("click");
+    expect(requestLocationOnce).toHaveBeenCalledTimes(1);
+    expect(requestDraft).not.toHaveBeenCalled();
+  });
+
+  it("loads the draft preview on demand while reception is active", async () => {
+    const store = usePresenceStore();
+    store.phase = "ready";
+    store.reception.active = true;
+    store.reception.expiresAt = "2999-01-01T00:00:00.000Z";
+    store.reception.remainingSec = 899;
+    store.requestPreview = null;
+    const prepare = vi.spyOn(store, "prepare").mockResolvedValue();
+    const wrapper = mount(PresenceCard);
+    const button = wrapper
+      .findAll("button")
+      .find((b) => b.text() === "下書きを読み込む");
+    expect(button).toBeDefined();
+    await button.trigger("click");
+    expect(prepare).toHaveBeenCalledWith(false);
+  });
+
+  it("does not prepare a preview when reception stays inactive", async () => {
+    const store = usePresenceStore();
+    store.setCode("not_armed");
+    vi.spyOn(store, "openReception").mockResolvedValue();
+    const prepare = vi.spyOn(store, "prepare").mockResolvedValue();
+    const wrapper = mount(PresenceCard);
+    await wrapper.get("button.presence-reception-open").trigger("click");
+    await flushPromises();
+    expect(store.reception.active).toBe(false);
+    expect(prepare).not.toHaveBeenCalled();
+  });
 });
