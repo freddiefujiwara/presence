@@ -8,7 +8,9 @@ const presence = usePresenceStore();
 const events = ref(null);
 const loading = ref(true);
 const canManagePlaces = computed(() => presence.isAuthenticated && presence.historyPlacesAccess === "allowed");
-const canLookUpPlace = computed(() => canManagePlaces.value || presence.authMode === "share");
+// Address lookup only needs history access, not place-registration rights:
+// placesAccess can be empty when the registration owner is not configured.
+const canLookUpPlace = computed(() => presence.isAuthenticated);
 const name = ref("");
 const latitude = ref("");
 const longitude = ref("");
@@ -196,10 +198,7 @@ onMounted(() => {
   load();
 });
 watch(() => presence.authMode, clearLookups, { flush: "sync" });
-watch(canManagePlaces, (allowed) => {
-  if (!allowed) clearLookups();
-  syncHistoryTools();
-});
+watch(canManagePlaces, syncHistoryTools);
 onUnmounted(() => {
   hideEvents();
   window.removeEventListener("pagehide", hideEvents);
