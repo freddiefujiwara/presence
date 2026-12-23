@@ -14,7 +14,10 @@ const catalog = { ok: true, text: async () => muni };
 
 describe("Presence result map", () => {
   beforeEach(() => clearLookupCache());
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
 
   it("rounds valid points and rejects invalid input", () => {
     expect(coarseMapPoint("35.681234", 139.76738)).toEqual(POINT);
@@ -87,5 +90,28 @@ describe("Presence result map", () => {
     expect(wrapper.text()).not.toContain("地名の目安");
     expect(wrapper.get('a[href*="google.com"]').attributes("href")).toContain("34.700");
     wrapper.unmount();
+  });
+
+  it("aborts the lookup when it takes too long", async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn(() => new Promise(() => {}));
+    vi.stubGlobal("fetch", fetcher);
+    const wrapper = mount(PresenceResultMap, { props: { point: POINT } });
+    const [[, options]] = fetcher.mock.calls;
+    expect(options.signal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(options.signal.aborted).toBe(true);
+    expect(wrapper.text()).toContain("Google マップで開く");
+    wrapper.unmount();
+  });
+
+  it("aborts the pending lookup on unmount via watch cleanup", () => {
+    const fetcher = vi.fn(() => new Promise(() => {}));
+    vi.stubGlobal("fetch", fetcher);
+    const wrapper = mount(PresenceResultMap, { props: { point: POINT } });
+    const [[, options]] = fetcher.mock.calls;
+    expect(options.signal.aborted).toBe(false);
+    wrapper.unmount();
+    expect(options.signal.aborted).toBe(true);
   });
 });

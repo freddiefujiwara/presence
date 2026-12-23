@@ -18,10 +18,7 @@ export default defineConfig({
       provider: "v8",
       reportsDirectory: "./coverage",
       reporter: ["text", "html"],
-      include: [
-        "src/domain/**/*.js",
-        "src/stores/**/*.js",
-      ],
+      include: ["src/**/*.{js,vue}"],
       all: true,
       thresholds: {
         lines: 100,
