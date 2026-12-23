@@ -210,7 +210,8 @@ describe('/presence/list', () => {
     expect(nav.get('[aria-current="page"]').attributes('href')).toBe('/presence/list');
     expect(wrapper.text()).not.toContain('受付に戻る');
     expect(wrapper.text()).not.toContain('受付を開く');
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // One owner events POST plus GSI address lookups for the measured row.
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     const [url, options] = fetchMock.mock.calls[0];
     expect(new URL(url).search).toBe('');
     expect(options.method).toBe('POST');
@@ -339,6 +340,23 @@ describe('/presence/list', () => {
     expect(gsiCalls[0][1]).toMatchObject({ credentials: 'omit', referrerPolicy: 'no-referrer' });
     expect(wrapper.get('tbody').text()).toContain('丸の内一丁目');
     expect(wrapper.text()).not.toContain('この地点を使う');
+    wrapper.unmount();
+  });
+
+  it('shows addresses for an owner login even without place-registration access', async () => {
+    setOwner();
+    const fetchMock = vi.fn(async (url) => String(url).includes('LonLatToAddress')
+      ? { ok: true, json: async () => ({ results: { muniCd: '13101', lv01Nm: '丸の内一丁目' } }) }
+      : String(url).includes('muni.js')
+        ? { ok: true, text: async () => `GSI.MUNI_ARRAY["13101"] = '13,東京都,13101,千代田区';` }
+        : { ok: true, json: async () => ({ events: [
+          { place: 'iphone', timestamp: '2026-01-01T01:00:00Z', latitude: 35.681432, longitude: 139.767123 },
+        ] }) });
+    vi.stubGlobal('fetch', fetchMock);
+    const wrapper = mount(App);
+    await flushPromises();
+    expect(wrapper.find('form').exists()).toBe(false);
+    expect(wrapper.get('tbody td:nth-child(4)').text()).toBe('東京都千代田区丸の内一丁目');
     wrapper.unmount();
   });
 
