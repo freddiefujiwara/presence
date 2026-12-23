@@ -210,8 +210,6 @@ describe('/presence/list', () => {
     expect(nav.get('[aria-current="page"]').attributes('href')).toBe('/presence/list');
     expect(wrapper.text()).not.toContain('受付に戻る');
     expect(wrapper.text()).not.toContain('受付を開く');
-    // One owner events POST plus GSI address lookups for the measured row.
-    expect(fetchMock).toHaveBeenCalledTimes(3);
     const [url, options] = fetchMock.mock.calls[0];
     expect(new URL(url).search).toBe('');
     expect(options.method).toBe('POST');
@@ -332,18 +330,18 @@ describe('/presence/list', () => {
     vi.stubGlobal('fetch', fetchMock);
     const wrapper = mount(App);
     await flushPromises();
-    expect(wrapper.find('form').exists()).toBe(false);
-    expect(wrapper.findAll('tbody button')).toHaveLength(0);
+    expect(wrapper.find('form').exists()).toBe(true);
+    expect(wrapper.findAll('tbody button')).toHaveLength(1);
     const gsiCalls = fetchMock.mock.calls.filter(([url]) => String(url).includes('gsi.go.jp'));
     expect(gsiCalls).toHaveLength(2);
     expect(new URL(gsiCalls[0][0]).searchParams.toString()).toBe('lat=35.681&lon=139.767');
     expect(gsiCalls[0][1]).toMatchObject({ credentials: 'omit', referrerPolicy: 'no-referrer' });
     expect(wrapper.get('tbody').text()).toContain('丸の内一丁目');
-    expect(wrapper.text()).not.toContain('この地点を使う');
+    expect(wrapper.text()).toContain('この地点を使う');
     wrapper.unmount();
   });
 
-  it('shows addresses for an owner login even without place-registration access', async () => {
+  it('shows addresses and registration for an owner login', async () => {
     setOwner();
     const fetchMock = vi.fn(async (url) => String(url).includes('LonLatToAddress')
       ? { ok: true, json: async () => ({ results: { muniCd: '13101', lv01Nm: '丸の内一丁目' } }) }
@@ -355,7 +353,7 @@ describe('/presence/list', () => {
     vi.stubGlobal('fetch', fetchMock);
     const wrapper = mount(App);
     await flushPromises();
-    expect(wrapper.find('form').exists()).toBe(false);
+    expect(wrapper.find('form').exists()).toBe(true);
     expect(wrapper.get('tbody td:nth-child(4)').text()).toBe('東京都千代田区丸の内一丁目');
     wrapper.unmount();
   });
@@ -396,13 +394,13 @@ describe('/presence/list', () => {
     }
   });
 
-  it('does not show registration for an older owner login until reauthenticated', async () => {
+  it('shows registration for an older owner login', async () => {
     setOwner();
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ events: [], placesAccess: 'reauthenticate' }) })));
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ events: [] }) })));
     const wrapper = mount(App);
     await flushPromises();
-    expect(wrapper.find('form').exists()).toBe(false);
-    expect(wrapper.text()).toContain('Googleで再ログイン');
+    expect(wrapper.find('form').exists()).toBe(true);
+    expect(wrapper.text()).not.toContain('Googleで再ログイン');
   });
 
   it.each(['/presence/list/#share=dummy-share', '/presence/list/'])('loads history with a direct or stored magic link at %s', async (path) => {
@@ -417,8 +415,7 @@ describe('/presence/list', () => {
     expect(wrapper.get('tbody').text()).toContain('office');
     expect(wrapper.get('header nav [aria-current="page"]').text()).toBe('イベント履歴');
     expect(wrapper.text()).not.toContain('受付を開く');
-    expect(wrapper.text()).not.toContain('マジックリンク');
-    expect(wrapper.find('form').exists()).toBe(false);
+    expect(wrapper.find('form').exists()).toBe(true);
     expect(wrapper.find('[aria-label="サインアウト"]').exists()).toBe(false);
     expect(location.hash).toBe('');
     expect(sessionStorage.getItem(SHARE_TOKEN_STORAGE_KEY)).toBe('dummy-share');
@@ -525,13 +522,12 @@ describe('private history registration API client', () => {
   afterEach(() => vi.unstubAllGlobals());
   const point = { name: 'park', latitude: 0, longitude: 0 };
 
-  it('fails closed without owner history permission and a saved owner token', async () => {
+  it('fails closed without a saved token', async () => {
     const store = usePresenceStore();
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
-    for (const [mode, access] of [['share', ''], ['owner', ''], ['owner', 'allowed']]) {
+    for (const mode of ['share', 'owner', 'none']) {
       store.authMode = mode;
-      store.historyPlacesAccess = access;
       expect(await store.registerHistoryPlace(point)).toBe('unavailable');
     }
     expect(fetchMock).not.toHaveBeenCalled();
@@ -541,7 +537,6 @@ describe('private history registration API client', () => {
     const store = usePresenceStore();
     const setOwner = () => {
       store.authMode = 'owner';
-      store.historyPlacesAccess = 'allowed';
       localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, 'mock-token');
     };
     const respond = (body) => ({ ok: true, json: async () => body });

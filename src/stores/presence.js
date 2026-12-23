@@ -103,7 +103,6 @@ export const usePresenceStore = defineStore("presence", {
     // (magic link). Link management and sign-out are Google-only.
     authMode: "none",
     shareExpired: false,
-    historyPlacesAccess: "",
     loginError: "",
     issuedShare: null,
     // Reception opened on this page (15/30/60 minutes or 2/4
@@ -226,7 +225,6 @@ export const usePresenceStore = defineStore("presence", {
       );
     },
     clearSession() {
-      this.historyPlacesAccess = "";
       globalThis.localStorage?.removeItem(SESSION_TOKEN_STORAGE_KEY);
       globalThis.localStorage?.removeItem(SESSION_EXPIRES_STORAGE_KEY);
     },
@@ -280,7 +278,6 @@ export const usePresenceStore = defineStore("presence", {
             ? ACCOUNT_NOT_ALLOWED_MESSAGE
             : SESSION_EXPIRED_MESSAGE;
       }
-      this.historyPlacesAccess = "";
       this.authMode = "none";
       return true;
     },
@@ -353,7 +350,6 @@ export const usePresenceStore = defineStore("presence", {
         const json = await postActionJson(payload, { cache: "no-store" });
         if (this.authMode !== mode || this.authPayload()[key] !== token) return null;
         if (this.handleAuthFailure(json)) return null;
-        this.historyPlacesAccess = json?.placesAccess || "";
         return Array.isArray(json?.events) ? json.events : null;
       } catch {
         return null;
@@ -362,7 +358,7 @@ export const usePresenceStore = defineStore("presence", {
     /** Register a place with the active authorized Presence session. */
     async registerHistoryPlace(place) {
       const mode = this.authMode;
-      if (ENDPOINT_ERROR || mode === "none" || this.historyPlacesAccess !== "allowed") return "unavailable";
+      if (ENDPOINT_ERROR || mode === "none") return "unavailable";
       const key = mode === "owner" ? "session_token" : "share_token";
       const token = this.authPayload()[key];
       if (!token) return "unavailable";
@@ -891,9 +887,7 @@ export const usePresenceStore = defineStore("presence", {
      * Never fall back to a replacing open or send after an uncertain response.
      */
     async requestLocationWithReception(durationMinutes) {
-      // Same screen and operation for owner and share sessions;
-      // GAS alone decides: repeat measuring starts only for the
-      // owner session, a share session gets repeat_owner_only.
+      // Same screen and operation for owner and share sessions.
       if (this.gasBusy || this.draft || this.reception.active) return;
       this.clearLocation();
       const code = await this.openReception(durationMinutes, "presence_reception_ensure", true);

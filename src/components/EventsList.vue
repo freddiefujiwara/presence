@@ -7,10 +7,8 @@ import { clearLookupCache, coarseMapPoint, lookupPlace } from "@/domain/resultMa
 const presence = usePresenceStore();
 const events = ref(null);
 const loading = ref(true);
-const canManagePlaces = computed(() => presence.isAuthenticated && presence.historyPlacesAccess === "allowed");
-// Address lookup only needs history access, not place-registration rights:
-// placesAccess can be empty when the registration owner is not configured.
-const canLookUpPlace = computed(() => presence.isAuthenticated);
+const canManagePlaces = computed(() => presence.isAuthenticated);
+const canLookUpPlace = canManagePlaces;
 const name = ref("");
 const latitude = ref("");
 const longitude = ref("");
@@ -209,9 +207,6 @@ onUnmounted(() => {
 <template>
   <section class="table-wrap" aria-labelledby="events-title" :aria-busy="loading">
     <h2 class="section-title" id="events-title">イベント履歴</h2>
-    <p v-if="presence.authMode === 'owner' && presence.historyPlacesAccess === 'reauthenticate'" class="meta">
-      地点名の表示と登録を使うには、サインアウトしてGoogleで再ログインしてください。
-    </p>
     <form v-if="canManagePlaces" class="place-form" @submit.prevent="savePlace">
       <h3>よく行く地点を登録</h3>
       <p class="meta">登録名は、この履歴にログインした人と有効なマジックリンクを持つ人に表示されます。</p>
