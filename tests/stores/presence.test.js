@@ -1753,18 +1753,18 @@ describe("presence store", () => {
       expect(store.statusText).toBe("受付を開いてください");
     });
 
-    it("never starts repeat measuring from a share session", async () => {
+    it("starts repeat measuring from a share session like the owner", async () => {
       const fetchMock = mockFetch(
-        jsonResponse({ code: "repeat_owner_only" }),
+        jsonResponse({ ...openResponse(), repeat: true, repeatCode: "waiting" }),
       );
-      const store = signInOwner();
-      store.authMode = "share";
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW));
+      const store = signInShare();
       await store.requestLocationWithReception(15);
       expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(store.reception.active).toBe(false);
-      expect(store.repeatMeasure).toBe(false);
-      expect(store.code).toBe("repeat_owner_only");
-      expect(store.statusText).toBe("定期計測は本人ログインが必要です");
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body).repeat).toBe(true);
+      expect(store.reception.active).toBe(true);
+      expect(store.repeatMeasure).toBe(true);
     });
 
     it("does not show measuring when reception opens without repeat", async () => {

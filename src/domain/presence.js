@@ -1,5 +1,5 @@
 /**
- * Wording and validation for the owner-only location reception.
+ * Wording and validation for the location reception.
  * Reception is opened on this page for 15/30/60 minutes or
  * 2/4 hours; opening it alone neither fetches a location nor sends
  * mail. Once a measurement is requested, it repeats every
@@ -19,7 +19,6 @@ export const PRESENCE_MESSAGES = {
   send_unknown: "メール送信を確認できませんでした",
   repeat_halted: "定期計測は中断しています",
   repeat_not_started: "定期計測は開始できていません",
-  repeat_owner_only: "定期計測は本人ログインが必要です",
   unexpected: "有効な位置データを受け取れませんでした",
   save_failed: "位置は受信しましたが、シートへの記録を確認できませんでした",
   expired: "返信の期限が切れました",
@@ -46,9 +45,6 @@ export function presenceDetailText(code) {
   }
   if (code === "repeat_halted" || code === "repeat_not_started") {
     return "自動送信は止まっています。停止してからもう一度お試しください。";
-  }
-  if (code === "repeat_owner_only") {
-    return "共有リンクでは受付を開いて1回だけ取得できます。";
   }
   if (code === "disabled") {
     return "現在、メール送信も位置取得も行いません。";
