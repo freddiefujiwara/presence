@@ -18,9 +18,25 @@ const draftText = computed(() => (store.draft ? formatDraft(store.draft) : ""));
 const previewText = computed(() => (store.requestPreview ? formatDraft(store.requestPreview) : ""));
 const locationButtonDisabled = computed(() => store.buttonDisabled ||
   (!store.locationText && (store.gasBusy || Boolean(store.draft) || !store.requestPreview)));
-async function openReceptionAndPreview() {
-  await store.openReception();
+const isShare = computed(() => store.authMode === "share");
+async function openReceptionAndPreview(
+  durationMinutes = store.reception.durationMinutes,
+) {
+  await store.openReception(durationMinutes);
   if (store.reception.active) await store.prepare(false);
+}
+// Repeat measuring is owner-only (GAS rejects it for a share
+// session with repeat_owner_only), so the same duration buttons
+// open reception only for a share session: one explicit request
+// can then be made while reception stays open.
+function onDurationClick(minutes) {
+  if (isShare.value) return openReceptionAndPreview(minutes);
+  return store.requestLocationWithReception(minutes);
+}
+function durationButtonLabel(option) {
+  return isShare.value
+    ? `${option.label}受付を開く`
+    : `${option.label}開いて3分ごとに計測`;
 }
 async function onLocationClick() {
   if (store.locationText) await store.requestDraft();
@@ -65,7 +81,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="table-wrap presence-card" aria-labelledby="presence-status">
-    <p class="meta presence-eyebrow">本人専用 · 概略位置（受付中は3分ごとに計測）</p>
+    <p class="meta presence-eyebrow">{{ isShare ? "共有リンク · 概略位置（受付を開いて1回だけ取得）" : "本人専用 · 概略位置（受付中は3分ごとに計測）" }}</p>
     <h2 id="presence-status" class="section-title" role="status">
       {{ store.statusText }}
     </h2>
@@ -110,8 +126,8 @@ onBeforeUnmount(() => {
             type="button"
             aria-describedby="presence-mail-note"
             :disabled="store.gasBusy || store.phase === 'checking'"
-            @click="store.requestLocationWithReception(option.minutes)"
-          >{{ option.label }}開いて3分ごとに計測</button>
+            @click="onDurationClick(option.minutes)"
+          >{{ durationButtonLabel(option) }}</button>
         </p>
         <details>
           <summary>受付だけ開く</summary>
@@ -151,8 +167,8 @@ onBeforeUnmount(() => {
       </p>
       <p class="meta">
         <small>
-          受付を開くだけでは位置取得もメール送信もしません。取得を始めると、
-          受付が終わるまで3分ごとに計測します（このページを閉じても続きます）。
+          受付を開くだけでは位置取得もメール送信もしません。<template v-if="isShare">共有リンクでは定期計測は開始できません。受付を開いてから「現在地を取得」を押すと1回だけ取得します。</template><template v-else>取得を始めると、
+          受付が終わるまで3分ごとに計測します（このページを閉じても続きます）。</template>
         </small>
       </p>
     </div>

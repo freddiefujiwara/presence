@@ -28,6 +28,10 @@ export const PRESENCE_MESSAGES = {
 export const DEFAULT_DETAIL =
   "受付を開いている間、3分ごとに概略位置を計測して記録します。";
 
+/** Detail line for a share (magic-link) session: no repeat. */
+export const SHARE_DETAIL =
+  "共有リンクでは定期計測は開始できません。受付を開いて1回だけ取得できます。";
+
 /** Reception durations the owner can choose, in minutes. */
 export const RECEPTION_DURATIONS = [15, 30, 60, 120, 240];
 /** Interval between repeated measurements while reception is open. */

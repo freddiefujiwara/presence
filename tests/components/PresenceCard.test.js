@@ -155,16 +155,45 @@ describe("PresenceCard", () => {
     expect(store.code).toBe("unavailable");
   });
 
-  it("shows the same repeat buttons for a share session and stop when unconfirmed", async () => {
+  it("opens reception only from the duration buttons for a share session", async () => {
     const store = usePresenceStore();
     store.authMode = "share";
     store.setCode("not_armed");
+    const fetchMock = vi.fn(async (_url, options) => ({
+      ok: true,
+      status: 200,
+      json: async () => JSON.parse(options.body).action === "presence_owner_draft"
+        ? { code: "draft", ...DRAFT }
+        : { code: "open", active: true, expiresAt: "2999-01-01T00:00:00.000Z", remainingSec: 900, repeat: false, repeatCode: "off" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
     const wrapper = mount(PresenceCard);
-    expect(wrapper.findAll("button.presence-one-tap")).toHaveLength(5);
+    const buttons = wrapper.findAll("button.presence-one-tap");
+    expect(buttons.map((button) => button.text())).toEqual(["15分受付を開く", "30分受付を開く", "1時間受付を開く", "2時間受付を開く", "4時間受付を開く"]);
+    for (const button of buttons) expect(button.attributes("disabled")).toBeUndefined();
+    expect(wrapper.text()).toContain("共有リンクでは定期計測は開始できません");
     expect(wrapper.find("button.presence-reception-open").exists()).toBe(true);
     expect(wrapper.find("button.presence-reception-close").exists()).toBe(false);
-    store.stopUnconfirmed = true;
+    await buttons[0].trigger("click");
     await flushPromises();
+    const calls = fetchMock.mock.calls.map(([, options]) => JSON.parse(options.body));
+    // Reception only: never repeat, never a measurement start.
+    expect(calls.map(({ action }) => action)).toEqual([
+      "presence_reception_open", "presence_reception_status", "presence_owner_draft",
+    ]);
+    expect(calls[0].durationMinutes).toBe(15);
+    expect(calls[0].repeat).toBe(false);
+    expect(store.reception.active).toBe(true);
+    expect(store.repeatMeasure).toBe(false);
+    expect(wrapper.get("button.presence-request").attributes("disabled")).toBeUndefined();
+  });
+
+  it("shows stop for a share session when a stop is unconfirmed", async () => {
+    const store = usePresenceStore();
+    store.authMode = "share";
+    store.setCode("not_armed");
+    store.stopUnconfirmed = true;
+    const wrapper = mount(PresenceCard);
     const stop = wrapper.get("button.presence-reception-close");
     expect(stop.text()).toBe("今すぐ停止");
     const close = vi.spyOn(store, "closeReception").mockResolvedValue();

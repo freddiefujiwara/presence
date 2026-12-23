@@ -14,6 +14,7 @@ import {
   presenceDetailText,
   presenceStatusText,
   receptionRemainingSec,
+  SHARE_DETAIL,
 } from "@/domain/presence";
 import { parseShareToken } from "@/domain/share";
 import { isStagingBuild } from "@/staging-banner.js";
@@ -711,7 +712,8 @@ export const usePresenceStore = defineStore("presence", {
       this.phase = "ready";
       this.code = "";
       this.statusText = "受付中です";
-      this.detailText = DEFAULT_DETAIL;
+      this.detailText =
+        this.authMode === "share" ? SHARE_DETAIL : DEFAULT_DETAIL;
     },
     /**
      * Open reception for the selected duration. This alone fetches
@@ -806,7 +808,10 @@ export const usePresenceStore = defineStore("presence", {
       this.phase = "state";
       this.code = code ?? "unavailable";
       this.statusText = presenceStatusText(this.code);
-      this.detailText = presenceDetailText(this.code);
+      this.detailText =
+        this.authMode === "share" && this.code === "not_armed"
+          ? SHARE_DETAIL
+          : presenceDetailText(this.code);
     },
     /**
      * Ask the API whether an explicit request can start. Reception
@@ -880,7 +885,8 @@ export const usePresenceStore = defineStore("presence", {
       this.phase = "ready";
       this.code = "";
       this.statusText = "受付中です";
-      this.detailText = DEFAULT_DETAIL;
+      this.detailText =
+        this.authMode === "share" ? SHARE_DETAIL : DEFAULT_DETAIL;
       const preview = { from: json.from, to: json.to, subject: json.subject, body: json.body };
       this.requestPreview = preview;
       if (showDraft) this.draft = preview;

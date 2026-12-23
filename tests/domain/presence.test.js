@@ -3,6 +3,7 @@ import {
   DEFAULT_DETAIL,
   DEFAULT_RECEPTION_DURATION,
   RECEPTION_DURATIONS,
+  SHARE_DETAIL,
   formatCapturedAt,
   formatDraft,
   formatLocation,
@@ -93,6 +94,9 @@ describe("presenceDetailText", () => {
   it("states the explicit-request rule as the default detail", () => {
     expect(DEFAULT_DETAIL).toBe(
       "受付を開いている間、3分ごとに概略位置を計測して記録します。",
+    );
+    expect(SHARE_DETAIL).toBe(
+      "共有リンクでは定期計測は開始できません。受付を開いて1回だけ取得できます。",
     );
   });
 });
